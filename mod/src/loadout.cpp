@@ -230,24 +230,27 @@ static float ParseRatio(const std::string& text, const char* key) {
 // no substitution respawn was armed and the client kept flying the placeholder the host had built from
 // its OWN UPlayerData -- the host's ship model, the host's stats, a near-empty shield. Being destroyed
 // was the only way out, because that respawn spawns through the substitution again.
-// ---------------------------------------------------------------- the host's own speed
+// ---------------------------------------------------------------- the local ship's speed
 //
-// A client joining resets three of the HOST's own movement stats to the class default: MaxSpeedBackward,
-// MaxSpeedStrafe and MaxSpeedHover drop from the ship's values to 4500 (measured 7650 -> 4500 on a
-// Sentinel). The pawn is NOT respawned and its inventory is intact, so ES2 recomputes them from a default
-// rather than from the ship -- a single-player assumption about there being exactly one player pawn.
-// MaxSpeedForward is item-driven and survives, which is why the host still flies forward at roughly the
-// right speed while reversing, strafing and hovering are all wrong -- and why the OTHER player looks like
-// they are permanently in cruise: they are simply at the correct speed.
+// A second player's pawn initialising resets three of OUR movement stats: MaxSpeedBackward,
+// MaxSpeedStrafe and MaxSpeedHover (measured 7650 -> 4500 on a Sentinel, host and client alike -- ES2
+// treats "the player's ship" as a singleton). MaxSpeedForward is item-driven and survives, which is why
+// reversing, strafing and hovering go wrong while forward flight looks right, and why the OTHER player
+// looks permanently in cruise: they are simply at the correct speed.
 //
-// It is not the loadout substitution (it happens with `shipdata off` too) and not a respawn, so there is
-// nothing to fix at the source from here: snapshot the local player's values when a joiner logs in and
-// put them back once the join has settled.
-static const char* const kHostSpeedFields[] = {"MaxSpeedBackward", "MaxSpeedStrafe", "MaxSpeedHover"};
-static float g_hostSpeed[3] = {0.f, 0.f, 0.f};
-static double g_speedCheckAt = 0;
-static int g_speedChecksLeft = 0;
+// ES2 derives those three from forward speed in exactly one place,
+// UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed (0x18C6B74):
+//     unless bAllowOnlyForwardBoost:  Backward = Strafe = Hover =
+//         MaxSpeedForward.AttributeValueFromItem->Value.CurrentValue * StrafeHoverBackwardSpeedFactor
+// so the right value is always computable. The first version of this guard remembered the HIGHEST value
+// it had seen and restored that instead -- which locked in transient values: a ship arriving from a jump
+// starts at 35000 (cruise_speed boosted during the jump-in) and vanilla settles to 4500 some 15-20 s
+// later, but the guard put 35000 back for the rest of the session. Now: when our stats disagree with the
+// formula, run ES2's own function on our component. It follows every legitimate change (jump-in, cruise,
+// refits, buffs) because it reads the same inputs ES2 does.
 static uint64_t g_speedRestored = 0;
+static double g_speedCheckAt = 0;
+static float g_speedExpected = -1.f;          // for `shipdata stash`
 
 static UObject* ShipMovementOf(AActor* pawn) {
     if (!pawn || !IsValidObject((UObject*)pawn)) return nullptr;
@@ -255,63 +258,65 @@ static UObject* ShipMovementOf(AActor* pawn) {
     return (c && IsValidObject(c)) ? c : nullptr;
 }
 
-static int SpeedFieldOffset(UObject* comp, const char* name) {
-    for (auto& pr : GetProperties((UStruct*)GetClass(comp), true))
-        if (pr.Name == name) return pr.Offset;
-    return -1;
+// What SetStrafeHoverBackwardFromForwardSpeed would write right now, or -1 when it would not run (or
+// its inputs are mid-update -- then we leave it to ES2 rather than act on a stale CurrentValue).
+static float ExpectedSideSpeed(UObject* mv) {
+    if (UE_FIELD(bool, mv, es2off::UShipMovementComponent::bAllowOnlyForwardBoost)) return -1.f;
+    UObject* attr = UE_FIELD(UObject*, mv, es2off::UShipMovementComponent::MaxSpeedForward + es2off::FAttributeAccess::AttributeValueFromItem);
+    if (!attr || !IsValidObject(attr)) return -1.f;
+    const char* value = reinterpret_cast<const char*>(attr) + es2off::UItemAttribute::Value;
+    if (UE_FIELDC(bool, value, es2off::FBuffableFloat::bIsDirty)) return -1.f;
+    return UE_FIELDC(float, value, es2off::FBuffableFloat::CurrentValue) *
+           UE_FIELD(float, mv, es2off::UShipMovementComponent::StrafeHoverBackwardSpeedFactor);
 }
-
-static void RestoreHostSpeed() {
-    players::Player* me = players::Local();
-    UObject* mv = me ? ShipMovementOf(me->pawn) : nullptr;
-    if (!mv) return;
-    for (int i = 0; i < 3; ++i) {
-        if (g_hostSpeed[i] <= 0.f) continue;
-        int off = SpeedFieldOffset(mv, kHostSpeedFields[i]);
-        if (off < 0) continue;
-        float& base = UE_FIELD(float, mv, off + es2off::FBuffableFloat::BaseValue);
-        float& cur  = UE_FIELD(float, mv, off + es2off::FBuffableFloat::CurrentValue);
-        if (base >= g_hostSpeed[i] - 1.f) continue;          // nothing was lost
-        LOGF("[loadout] our %s was reset to %.0f by another player's ship; putting %.0f back",
-             kHostSpeedFields[i], base, g_hostSpeed[i]);
-        base = g_hostSpeed[i];
-        cur  = g_hostSpeed[i];
-        ++g_speedRestored;
-    }
-}
-
-// Taking the baseline at PostLogin is too late -- by then the values are already 4500 -- and the reset is
-// not host-specific: ES2 treats "the player's ship" as a singleton, so whichever pawn initialises SECOND
-// takes the stats and leaves the first at the class default. On the host that is the joiner's pawn
-// resetting the host's; on the client it is the host's remote pawn resetting the client's own (measured:
-// fixing only the host moved the 4500 straight over to the client).
-//
-// So both machines guard their own local pawn, and the baseline is simply the highest value seen for that
-// pawn: a reset only ever drops BaseValue to the class default, while real buffs and debuffs go through
-// the Modifiers array beside it. A refit or respawn is a different pawn, which re-baselines.
-static AActor* g_speedPawn = nullptr;
 
 void LocalShipSpeedTick() {
     players::Player* me = players::Local();
     UObject* mv = me ? ShipMovementOf(me->pawn) : nullptr;
     if (!mv) return;
-    if (me->pawn != g_speedPawn) {               // different ship: start again from what it came up with
-        g_speedPawn = me->pawn;
-        for (int i = 0; i < 3; ++i) {
-            int off = SpeedFieldOffset(mv, kHostSpeedFields[i]);
-            g_hostSpeed[i] = off >= 0 ? UE_FIELD(float, mv, off + es2off::FBuffableFloat::BaseValue) : 0.f;
-        }
-        return;
-    }
-    for (int i = 0; i < 3; ++i) {
-        int off = SpeedFieldOffset(mv, kHostSpeedFields[i]);
-        if (off < 0) continue;
-        float cur = UE_FIELD(float, mv, off + es2off::FBuffableFloat::BaseValue);
-        if (cur > g_hostSpeed[i]) g_hostSpeed[i] = cur;      // the ship got better: that is the new truth
-    }
-    RestoreHostSpeed();
+    const float want = ExpectedSideSpeed(mv);
+    g_speedExpected = want;
+    if (want <= 0.f) return;
+    static const uint32_t kFields[3] = {es2off::UShipMovementComponent::MaxSpeedBackward,
+                                        es2off::UShipMovementComponent::MaxSpeedStrafe,
+                                        es2off::UShipMovementComponent::MaxSpeedHover};
+    bool wrong = false;
+    for (uint32_t off : kFields)
+        if (fabsf(UE_FIELD(float, mv, off + es2off::FBuffableFloat::BaseValue) - want) > 1.f) wrong = true;
+    if (!wrong) return;
+    LOGF("[loadout] our side/back/hover speed is %.0f, ES2's own formula says %.0f -- recomputing",
+         UE_FIELD(float, mv, es2off::UShipMovementComponent::MaxSpeedBackward + es2off::FBuffableFloat::BaseValue), want);
+    using Fn_CompVoid = void (*)(UObject*);
+    Rva<std::remove_pointer_t<Fn_CompVoid>>(es2rva::UShipMovementComponent_SetStrafeHoverBackwardFromForwardSpeed)(mv);
+    ++g_speedRestored;
 }
 
+// ...and the reason a ship can be stuck FAST in the first place. Arriving from a jump puts the ship in
+// cruise mode (UJumpDriveComponent::CruiseModeModifiers: 6 speed modifiers, cruise_speed 9000 -> 70000,
+// so 35000 sideways) until ES2 ends it some 15-20 s later. Those modifiers live on the ship's item
+// attributes, which belong to the process-wide UPlayerData and outlive the pawn; only the jump drive that
+// added them holds their handles. Tear the world down inside that window -- a client connecting right
+// after loading a save, the reconnect travel, a respawn -- and nobody ever removes them: measured, a client
+// that connected mid-arrival flew the whole session at cruise speed (MaxSpeedBackward 35000 vs vanilla
+// 4500). So a player ship leaving play while still in cruise mode leaves cruise through ES2's own
+// SetCruiseMode(false) first, which removes the modifiers by their handles.
+static bool LooksLikeOurShip(AActor* pawn);
+using Fn_PawnEndPlay = void (*)(AActor* pawn, int reason);   // EEndPlayReason::Type, forwarded whole
+static Fn_PawnEndPlay o_PawnEndPlay = nullptr;
+static uint64_t g_cruiseLeftAtEndPlay = 0;
+static void H_PawnEndPlay(AActor* pawn, int reason) {
+    if (pawn && LooksLikeOurShip(pawn)) {
+        UObject* jd = UE_FIELD(UObject*, pawn, es2off::AESPawn::JumpDrive);
+        if (jd && IsValidObject(jd) && UE_FIELD(bool, jd, es2off::UJumpDriveComponent::bIsInCruiseMode)) {
+            using Fn_SetCruise = void (*)(UObject*, bool);
+            Rva<std::remove_pointer_t<Fn_SetCruise>>(es2rva::UJumpDriveComponent_SetCruiseMode)(jd, false);
+            ++g_cruiseLeftAtEndPlay;
+            LOGF("[loadout] %s left play in cruise mode (reason %d) -- ended cruise so its speed modifiers go with it",
+                 GetName((UObject*)pawn).c_str(), reason);
+        }
+    }
+    o_PawnEndPlay(pawn, reason);
+}
 
 void OnPlayerJoined(int playerId, const std::string& identity) {
     g_applied.erase(playerId);
@@ -1006,8 +1011,8 @@ static void CmdShipData(const console::Args& a, std::string& out) {
                       (unsigned long long)g_prePostInit,
                       (unsigned long long)g_preBeginPlay, (int)LocalShipIsEmpty(pawn), (unsigned long long)g_remoteFilled);
     } else if (sub == "stash") {
-        out += Format("  repairOnJoin=%d | host speeds %.0f/%.0f/%.0f restored=%llu\n", (int)g_repairOnJoin,
-                      g_hostSpeed[0], g_hostSpeed[1], g_hostSpeed[2], (unsigned long long)g_speedRestored);
+        out += Format("  repairOnJoin=%d | side speed expected=%.0f recomputed=%llu cruiseEndedAtEndPlay=%llu\n", (int)g_repairOnJoin,
+                      g_speedExpected, (unsigned long long)g_speedRestored, (unsigned long long)g_cruiseLeftAtEndPlay);
         for (auto& [id, s] : g_stash)
             out += Format("  player %d: %zu chars applied=%d hull=%.3f armor=%.3f\n", id, s.size(),
                           (int)g_applied[id], g_condition[id].health, g_condition[id].armor);
@@ -1158,6 +1163,7 @@ void OnInit() {
     hooks::Install("AESPawn::PostInitializeComponents", es2rva::AESPawn_PostInitializeComponents,
                    (void*)&H_PostInitComponents, (void**)&o_PostInitComponents);
     hooks::Install("AESPawn::BeginPlay", es2rva::AESPawn_BeginPlay, (void*)&H_BeginPlay, (void**)&o_BeginPlay);
+    hooks::Install("APawn::EndPlay", es2rva::APawn_EndPlay, (void*)&H_PawnEndPlay, (void**)&o_PawnEndPlay);
 }
 
 // client: send our ship once we are connected and flying
@@ -1177,13 +1183,11 @@ void ResetSession() {
 }
 // The "done for this pawn" latches compare raw pointers. After a map change the allocator can hand
 // the new pawn the old address, and the HUD (which lives under the GameInstance and survives the
-// travel) would then never be rebound, nor the weapons rebuilt -- and the speed guard would treat the
-// new ship as the old one and write the old ship's speeds into it.
+// travel) would then never be rebound, nor the weapons rebuilt.
 void OnWorldChanged() {
     g_builtFor = nullptr;
     g_lastHudPawn = nullptr;
     g_reticleNext = 0;
-    g_speedPawn = nullptr;
     g_filledPawns.clear();
 }
 }

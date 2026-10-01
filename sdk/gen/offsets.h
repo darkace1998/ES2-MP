@@ -417,6 +417,11 @@ namespace es2off {
     constexpr uint32_t bGetShipColorsFromShipData = 0x9D8; // bool (size 1) from AESPawn
     constexpr uint32_t bGetDecalsFromShipData = 0xA78; // bool (size 1) from AESPawn
     constexpr uint32_t ShipMovement = 0x378; // UShipMovementComponent * (size 8) from AESPawn
+    constexpr uint32_t JumpDrive = 0x3B0; // UJumpDriveComponent * (size 8) from AESPawn
+  }
+  namespace UJumpDriveComponent {
+    constexpr uint32_t __size = 984;
+    constexpr uint32_t bIsInCruiseMode = 0x318; // bool (size 1) from UJumpDriveComponent
   }
   namespace AESPlayerController {
     constexpr uint32_t __size = 3120;
@@ -448,14 +453,26 @@ namespace es2off {
   }
   namespace UShipMovementComponent {
     constexpr uint32_t __size = 2848;
+    constexpr uint32_t MaxSpeedForward = 0x1A0; // FAttributeAccess (size 80) from UShipMovementComponent
     constexpr uint32_t MaxSpeedBackward = 0x1F0; // FBuffableFloat (size 64) from UShipMovementComponent
     constexpr uint32_t MaxSpeedStrafe = 0x230; // FBuffableFloat (size 64) from UShipMovementComponent
     constexpr uint32_t MaxSpeedHover = 0x270; // FBuffableFloat (size 64) from UShipMovementComponent
+    constexpr uint32_t StrafeHoverBackwardSpeedFactor = 0x580; // float (size 4) from UShipMovementComponent
+    constexpr uint32_t bAllowOnlyForwardBoost = 0x92C; // bool (size 1) from UShipMovementComponent
+  }
+  namespace FAttributeAccess {
+    constexpr uint32_t __size = 80;
+    constexpr uint32_t AttributeValueFromItem = 0x48; // UItemAttribute * (size 8) from FAttributeAccess
+  }
+  namespace UItemAttribute {
+    constexpr uint32_t __size = 432;
+    constexpr uint32_t Value = 0x70; // FBuffableFloat (size 64) from UItemAttribute
   }
   namespace FBuffableFloat {
     constexpr uint32_t __size = 64;
     constexpr uint32_t BaseValue = 0x0; // float (size 4) from FBuffableFloat
     constexpr uint32_t CurrentValue = 0x30; // float (size 4) from FBuffableFloat
+    constexpr uint32_t bIsDirty = 0x34; // bool (size 1) from FBuffableFloat
   }
   namespace FItemState {
     constexpr uint32_t __size = 464;

@@ -1094,9 +1094,34 @@ export fails; `loot state 0` forces it.
 Verified: `loot test coil_gun 12` on the host -> client pickup with the same seed/rarity/level
 (`loot items` on both sides), checked by `verify.py`.
 
-Seen while testing: started from the post-jump autosave (S01L01), `verify.py`'s ship-speed check failed —
-host MaxSpeedBackward 35000, client 59500 — while the same build passes on the S01L02 save (7650 both).
-The host's speed guard (`LocalShipSpeedTick`) baselined 35000 at `listen` and kept restoring it over the
-"reset to 4500"; the client's 59500 is ES2's own value (no restore logged). Not yet explained. Also note
-`coop-session.sh` defaults to the NEWEST autosave, and `verify.py --travel` creates one, so the default
-test save drifts — pin it with `--save` when comparing runs.
+Note: `coop-session.sh` defaults to the NEWEST autosave, and `verify.py --travel` creates one, so the
+default test save drifts and old ones rotate out — pin them with `--save` and keep a copy in
+`run/backup/SaveGames/` (S01L02 `ES2__AUTO_2026.08.24-22.40.36`, S01L01 `ES2__AUTO_2026.10.01-21.43.40`).
+
+## The speed guard was defending the wrong number (2026-10-01)
+
+**Correction to the section above on the "permanently cruising" second pawn.** Its premise — 7650 is the
+ship's real MaxSpeedBackward and a second pawn resets it to 4500 — is backwards. Vanilla single player,
+same saves, no mod session: the ship arrives from a jump at 35000 and settles at **4500** once the arrival
+ends (15-20 s in S01L01, ~50 s in S01L02). 4500 is the real value; 7650 was a wrong value the guard then
+protected, and `verify.py` compared two wrong numbers that happened to agree.
+
+ES2 derives these three stats in exactly one place,
+`UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed` (0x18C6B74):
+unless `bAllowOnlyForwardBoost`, Backward = Strafe = Hover =
+`MaxSpeedForward.AttributeValueFromItem->Value.CurrentValue * StrafeHoverBackwardSpeedFactor`
+(cruise_speed 9000 × 0.5 = 4500). The guard (`loadout::LocalShipSpeedTick`, both roles, 1 Hz) now checks
+our own ship against that formula and, when it disagrees, runs ES2's own function. It used to keep the
+highest value ever seen — which, started from a post-jump save, locked in the 35000 arrival speed for the
+whole session (that is the verify failure above: host 35000).
+
+**The arrival boost could leak for good.** Arriving from a jump is cruise mode: the jump drive adds 6 speed
+modifiers (`UJumpDriveComponent::CruiseModeModifiers`, cruise_speed 9000 -> 70000) and removes them when
+cruise ends. Those modifiers sit on the ship's item attributes, which belong to the process-wide
+UPlayerData and outlive the pawn; only the jump drive holds their handles. A client that loads a save and
+connects within the arrival window tears its world down mid-cruise, the jump drive dies with the handles,
+and the boost stays on the attribute forever (the client above: 59500 for the whole session). Calling
+`SetCruiseMode(false)` on such a ship dropped 35000 -> 4500 instantly in a live test, so `APawn::EndPlay`
+is hooked: a player ship leaving play while still in cruise ends cruise first
+(`shipdata stash` -> `cruiseEndedAtEndPlay`). Verified: the same mid-arrival connect now lands both
+players on 4500, and `verify.py` passes on both saves (S01L01 29/29, S01L02 with `--travel` 31/31).
