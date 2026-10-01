@@ -6,9 +6,16 @@
 // So on a client, loot simply does not exist.
 //
 // Rather than fight that, we mirror the *drop* and let every machine run the untouched vanilla pipeline
-// on its own local copy: the host announces "an item of this template/level dropped here", each client
-// spawns its own pickup, and each player's collection lands in their own UPlayerData. That is instanced
-// loot — nobody can take another player's drop, which is also the friendlier co-op behaviour.
+// on its own local copy: the host announces "this item dropped here", each client spawns its own pickup,
+// and each player's collection lands in their own UPlayerData. That is instanced loot — nobody can take
+// another player's drop, which is also the friendlier co-op behaviour.
+//
+// WHAT is announced matters. ES2 items are procedural: two machines generating from the same template
+// and level roll different stats, affixes and rarity, so "a level-12 coil gun dropped" gave the client a
+// different gun from the one the host saw drop. The host therefore sends the generated item's whole
+// FItemState (UItem::GetItemState -> UScriptStruct::ExportText, the same pattern loadout.cpp uses for
+// ships) and the client rebuilds that exact item with UItem::CreateItemFromState before spawning its
+// pickup. The template/level announcement (LOOT) stays as the fallback when the state cannot be exported.
 #include "loot.h"
 #include "coop.h"
 #include "players.h"
@@ -18,6 +25,7 @@
 #include <windows.h>
 #include <cstdlib>
 #include <cstdio>
+#include <map>
 #include <vector>
 
 using namespace ue;
@@ -29,23 +37,96 @@ using Fn_SpawnPickupFromItem   = AActor* (*)(UObject* wco, UObject* item, const 
 using Fn_SpawnPickupFromItemID = AActor* (*)(UObject* wco, FName itemId, const FVector* loc, int level, const FRotator* rot, bool* outOk);
 using Fn_SpawnPickups          = bool (*)(UObject* wco, const void* entries, const FVector* loc, const FRotator* rot, void* outPickups);
 using Fn_GetFirstCargoItem     = UObject* (*)(UObject* inventory);
+// Item state. GetItemState is a member returning a non-trivial struct: (this=RCX, sret=RDX), and it
+// constructs into the sret buffer (verified at 0x5E9B958: `mov rcx, rdx` -> FItemState::FItemState).
+using Fn_StaticStruct          = UObject* (*)();
+using Fn_GetItemState          = void* (*)(UObject* item, void* sretState);
+using Fn_CreateItemFromState   = UObject* (*)(const void* state);
+using Fn_InitializeStruct      = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
+using Fn_DestroyStruct         = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
+using Fn_ExportText            = void (*)(UObject* scriptStruct, FString* out, const void* value, const void* defaults, UObject* owner, int portFlags, UObject* exportRootScope, bool allowNativeOverride);
+using Fn_ImportText            = const wchar_t* (*)(UObject* scriptStruct, const wchar_t* buffer, void* value, UObject* owner, int portFlags, void* errorText, const FString* structName, bool allowNativeOverride);
 
 static Fn_SpawnPickupFromItem o_SpawnPickupFromItem = nullptr;
 static Fn_SpawnPickups        o_SpawnPickups = nullptr;
 static Fn_SpawnPickupFromItemID o_SpawnPickupFromItemID = nullptr;
 
 static bool g_enabled = true;
+static bool g_sendState = true;          // host: announce the generated item (LOOTS), not just its template
 static bool g_applying = false;          // client: we are spawning a mirrored pickup, do not re-broadcast
 // SpawnPickups and SpawnPickupFromItemID both end up calling SpawnPickupFromItem, so a single drop would
 // otherwise be announced several times. Only the OUTERMOST spawn call announces.
 static int g_spawnDepth = 0;
 struct SpawnScope { SpawnScope() { ++g_spawnDepth; } ~SpawnScope() { --g_spawnDepth; } bool outermost() const { return g_spawnDepth == 1; } };
-static uint64_t g_sent = 0, g_applied = 0, g_skipped = 0;
+static uint64_t g_sent = 0, g_sentState = 0, g_applied = 0, g_appliedState = 0, g_stateFailed = 0, g_skipped = 0;
 // Client: drops announced by the host, waiting for the tick. Spawning a pickup runs its Blueprint
 // (construction script, BeginPlay), which must never happen inside the net receive path OnClientOp is
-// called on -- the same rule every other mirrored effect in the mod follows.
-struct PendingDrop { std::string tid; int level; int amount; FVector loc; };
+// called on -- the same rule every other mirrored effect in the mod follows. `state` is the exported
+// FItemState when the host sent one; empty means "template + level only".
+struct PendingDrop { std::string tid; int level; int amount; FVector loc; std::string state; };
 static std::vector<PendingDrop> g_pending;
+
+// ---------------------------------------------------------------- item state <-> text
+static constexpr size_t kStateBuf = es2off::FItemState::__size + 32;
+static_assert(es2off::FItemState::__size == 464, "FItemState size changed — re-check the raw-buffer use in loot.cpp");
+
+static UObject* ItemStateStruct() { return Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FItemState_StaticStruct)(); }
+
+static bool ExportItemState(UObject* item, std::string& out) {
+    UObject* ss = ItemStateStruct();
+    if (!ss || !item || !IsValidObject(item)) return false;
+    std::vector<uint8_t> buf(kStateBuf, 0);
+    Rva<std::remove_pointer_t<Fn_GetItemState>>(es2rva::UItem_GetItemState)(item, buf.data());   // constructs; we own it
+    FString text;
+    Rva<std::remove_pointer_t<Fn_ExportText>>(es2rva::UScriptStruct_ExportText)(ss, &text, buf.data(), nullptr, nullptr, 0, nullptr, true);
+    out = text.ToUtf8();
+    Rva<std::remove_pointer_t<Fn_DestroyStruct>>(es2rva::UScriptStruct_DestroyStruct)(ss, buf.data(), 1);
+    return !out.empty();
+}
+
+// Client: text -> a constructed FItemState -> a fresh UItem with exactly the host's rolls.
+static UObject* ItemFromStateText(const std::string& text) {
+    UObject* ss = ItemStateStruct();
+    if (!ss) return nullptr;
+    std::vector<uint8_t> buf(kStateBuf, 0);
+    Rva<std::remove_pointer_t<Fn_InitializeStruct>>(es2rva::UScriptStruct_InitializeStruct)(ss, buf.data(), 1);   // ImportText needs a constructed target
+    std::wstring w = es2coop::Utf8ToWide(text);
+    FString name(std::string("ItemState"));
+    const wchar_t* rest = Rva<std::remove_pointer_t<Fn_ImportText>>(es2rva::UScriptStruct_ImportText)(
+        ss, w.c_str(), buf.data(), nullptr, 0, nullptr, &name, true);
+    UObject* item = nullptr;
+    if (rest && !UE_FIELD(FName, buf.data(), es2off::FItemState::ItemTemplateID).IsNone())
+        item = Rva<std::remove_pointer_t<Fn_CreateItemFromState>>(es2rva::UItem_CreateItemFromState)(buf.data());
+    Rva<std::remove_pointer_t<Fn_DestroyStruct>>(es2rva::UScriptStruct_DestroyStruct)(ss, buf.data(), 1);
+    return (item && IsValidObject(item)) ? item : nullptr;
+}
+
+// ---------------------------------------------------------------- wire
+// The exported state is far bigger than the template line (TArrays and TMaps of attributes), so it is
+// chunked like loadout's ship blob: LOOTS|<drop>|<seq>|<total>|<x>|<y>|<z>|<chunk>. Location rides in
+// every chunk so a chunk carries everything it needs; the last one completes the drop.
+static constexpr size_t kChunk = 480;
+static uint32_t g_dropSeq = 0;
+
+static void SendState(const std::string& state, const FVector& loc) {
+    const uint32_t drop = ++g_dropSeq;
+    std::vector<std::string> chunks;
+    for (size_t off = 0; off < state.size(); ) {
+        size_t n = state.size() - off;
+        if (n > kChunk) n = kChunk;
+        // never cut inside a UTF-8 sequence: each chunk is re-decoded on both sides
+        if (off + n < state.size())
+            while (n > 1 && ((unsigned char)state[off + n] & 0xC0) == 0x80) --n;
+        chunks.push_back(state.substr(off, n));
+        off += n;
+    }
+    for (size_t i = 0; i < chunks.size(); ++i)
+        coop::SendToAllClients(Format("LOOTS|%u|%zu|%zu|%.1f|%.1f|%.1f|", drop, i, chunks.size(), loc.X, loc.Y, loc.Z) + chunks[i]);
+}
+
+static void SendTemplate(const std::string& tid, int level, int amount, const FVector& loc) {
+    coop::SendToAllClients(Format("LOOT|%s|%d|%d|%.1f|%.1f|%.1f", tid.c_str(), level, amount, loc.X, loc.Y, loc.Z));
+}
 
 // ---------------------------------------------------------------- helpers
 // The item a pickup carries: APickupBase::PickupEntry.PickupInventory -> first cargo item.
@@ -57,14 +138,19 @@ static UObject* PickupItem(AActor* pickup) {
     return (item && IsValidObject(item)) ? item : nullptr;
 }
 
+// Announce one drop: the exact generated item when we can, the template otherwise.
 static void BroadcastItem(UObject* item, const FVector& loc) {
     if (!item || !IsValidObject(item)) return;
     std::string tid = UE_FIELD(FName, item, es2off::UItem::ItemTemplateID).ToString();
     if (tid.empty() || tid == "None") { ++g_skipped; return; }
-    int level = UE_FIELD(int32_t, item, es2off::UItem::ItemLevel);
-    int amount = UE_FIELD(int32_t, item, es2off::UItem::Amount);
     ++g_sent;
-    coop::SendToAllClients(Format("LOOT|%s|%d|%d|%.1f|%.1f|%.1f", tid.c_str(), level, amount, loc.X, loc.Y, loc.Z));
+    std::string state;
+    if (g_sendState && ExportItemState(item, state)) {
+        SendState(state, loc);
+        ++g_sentState;
+        return;
+    }
+    SendTemplate(tid, UE_FIELD(int32_t, item, es2off::UItem::ItemLevel), UE_FIELD(int32_t, item, es2off::UItem::Amount), loc);
 }
 
 // ---------------------------------------------------------------- host hooks
@@ -78,15 +164,12 @@ static AActor* H_SpawnPickupFromItemID(UObject* wco, FName itemId, const FVector
     AActor* r = o_SpawnPickupFromItemID(wco, itemId, loc, level, rot, outOk);
     if (scope.outermost() && g_enabled && !g_applying && coop::CurrentRole() == coop::Role::Host && r && loc) {
         std::string tid = itemId.ToString();
-        if (tid.empty() || tid == "None") ++g_skipped;
-        else {
-            // The generated item knows how many it stands for (ore drops stack); the id alone does not.
-            int amount = 1;
-            if (UObject* item = PickupItem(r)) { int n = UE_FIELD(int32_t, item, es2off::UItem::Amount); if (n > 0) amount = n; }
-            ++g_sent;
-            coop::SendToAllClients(Format("LOOT|%s|%d|%d|%.1f|%.1f|%.1f", tid.c_str(), level, amount,
-                                          loc->X, loc->Y, loc->Z));
-        }
+        if (tid.empty() || tid == "None") { ++g_skipped; return r; }
+        // The pickup's generated item is the drop (its amount included -- ore stacks); the id alone is
+        // only what to roll from.
+        if (UObject* item = PickupItem(r)) { BroadcastItem(item, *loc); return r; }
+        ++g_sent;
+        SendTemplate(tid, level, 1, *loc);
     }
     return r;
 }
@@ -116,15 +199,41 @@ static bool H_SpawnPickups(UObject* wco, const void* entries, const FVector* loc
     return r;
 }
 
-// ---------------------------------------------------------------- client apply
+// ---------------------------------------------------------------- client receive
+// Chunks of a state announcement still being assembled, by the host's drop number.
+struct PartialDrop { std::string text; size_t next = 0; };
+static std::map<uint32_t, PartialDrop> g_partial;
+
+static bool ReceiveStateChunk(const std::string& body) {
+    // <drop>|<seq>|<total>|<x>|<y>|<z>|<chunk>  -- the chunk is everything after the 6th bar
+    unsigned drop = 0; size_t seq = 0, total = 0; double x = 0, y = 0, z = 0;
+    if (sscanf(body.c_str(), "%u|%zu|%zu|%lf|%lf|%lf|", &drop, &seq, &total, &x, &y, &z) != 6) return true;
+    size_t pos = 0;
+    for (int bars = 0; bars < 6; ++bars) {
+        pos = body.find('|', pos);
+        if (pos == std::string::npos) return true;
+        ++pos;
+    }
+    if (g_partial.size() > 64) g_partial.clear();             // a drop that never completed: do not grow forever
+    PartialDrop& d = g_partial[drop];
+    if (seq != d.next) { g_partial.erase(drop); return true; } // the channel is reliable+ordered; anything else is a restart
+    d.text += body.substr(pos);
+    ++d.next;
+    if (d.next < total) return true;
+    if (g_pending.size() < 256) g_pending.push_back(PendingDrop{std::string(), 0, 1, FVector{x, y, z}, std::move(d.text)});
+    g_partial.erase(drop);
+    return true;
+}
+
 bool OnClientOp(const std::string& op, const std::string& body) {
+    if (op == "LOOTS") return g_enabled ? ReceiveStateChunk(body) : true;
     if (op != "LOOT") return false;
     if (!g_enabled) return true;
     char tid[128] = {0};
     int level = 0, amount = 1;
     double x = 0, y = 0, z = 0;
     if (sscanf(body.c_str(), "%127[^|]|%d|%d|%lf|%lf|%lf", tid, &level, &amount, &x, &y, &z) < 6) return true;
-    if (g_pending.size() < 256) g_pending.push_back(PendingDrop{tid, level, amount, FVector{x, y, z}});
+    if (g_pending.size() < 256) g_pending.push_back(PendingDrop{tid, level, amount, FVector{x, y, z}, std::string()});
     return true;
 }
 
@@ -139,28 +248,67 @@ void ClientTick() {
         FVector loc = d.loc;
         FRotator rot{};
         bool ok = false;
+        AActor* p = nullptr;
+        std::string what = d.tid;
         g_applying = true;
-        AActor* p = Rva<std::remove_pointer_t<Fn_SpawnPickupFromItemID>>(es2rva::UGameplayLib_SpawnPickupFromItemID)(
-            (UObject*)w, FName::Make(d.tid), &loc, d.level, &rot, &ok);
+        if (!d.state.empty()) {
+            // The host's exact item: same rolls, same rarity, same amount.
+            if (UObject* item = ItemFromStateText(d.state)) {
+                what = UE_FIELD(FName, item, es2off::UItem::ItemTemplateID).ToString();
+                p = Rva<std::remove_pointer_t<Fn_SpawnPickupFromItem>>(es2rva::UGameplayLib_SpawnPickupFromItem)(
+                    (UObject*)w, item, &loc, &rot, &ok);
+                if (p) ++g_appliedState;
+            } else {
+                ++g_stateFailed;
+                LOGF("[loot] could not rebuild a mirrored item from its state (%zu chars) — dropped", d.state.size());
+            }
+        } else {
+            p = Rva<std::remove_pointer_t<Fn_SpawnPickupFromItemID>>(es2rva::UGameplayLib_SpawnPickupFromItemID)(
+                (UObject*)w, FName::Make(d.tid), &loc, d.level, &rot, &ok);
+            // A stacked drop (ore) is one pickup carrying N: the id-based spawn generates a single one,
+            // so put the host's count on the generated item.
+            if (p && d.amount > 1) if (UObject* item = PickupItem(p)) UE_FIELD(int32_t, item, es2off::UItem::Amount) = d.amount;
+        }
         g_applying = false;
         if (p) {
             SetActorTransform(p, [&]{ FTransform t = GetActorTransform(p); t.Translation = loc; return t; }(), false, 1);
-            // A stacked drop (ore) is one pickup carrying N: the id-based spawn generates a single one,
-            // so put the host's count on the generated item. This is the same field BroadcastItem reads.
-            if (d.amount > 1) if (UObject* item = PickupItem(p)) UE_FIELD(int32_t, item, es2off::UItem::Amount) = d.amount;
             ++g_applied;
         }
         static int logged = 0;
         if (logged++ < 12)
-            LOGF("[loot] mirrored '%s' lvl %d x%d at (%.0f %.0f %.0f) -> %s", d.tid.c_str(), d.level, d.amount,
+            LOGF("[loot] mirrored '%s' (%s) at (%.0f %.0f %.0f) -> %s", what.c_str(),
+                 d.state.empty() ? Format("template lvl %d x%d", d.level, d.amount).c_str() : "exact item",
                  loc.X, loc.Y, loc.Z, p ? GetName((UObject*)p).c_str() : "FAILED");
     }
 }
 
 // ---------------------------------------------------------------- commands
+// loot item [n] -- the first n cargo items of the pickups in this world, with the rolls that must agree
+// between the host and a client: template, level, rarity, seed, amount. Run it on both machines.
+static void ListPickupItems(int max, std::string& out) {
+    UClass* c = FindClass("/Script/ES2.PickupBase");
+    if (!c) { out += "no PickupBase class\n"; return; }
+    int shown = 0;
+    for (AActor* p : GetAllActorsOfClass(GetWorld(), c)) {
+        if (shown >= max) break;
+        UObject* item = PickupItem(p);
+        if (!item) continue;
+        FTransform t = GetActorTransform(p);
+        out += Format("  %-22s lvl=%d rarity=%d seed=%d amount=%d at (%.0f %.0f %.0f)\n",
+                      UE_FIELD(FName, item, es2off::UItem::ItemTemplateID).ToString().c_str(),
+                      UE_FIELD(int32_t, item, es2off::UItem::ItemLevel), (int)UE_FIELD(uint8_t, item, es2off::UItem::Rarity),
+                      UE_FIELD(int32_t, item, es2off::UItem::Seed), UE_FIELD(int32_t, item, es2off::UItem::Amount),
+                      t.Translation.X, t.Translation.Y, t.Translation.Z);
+        ++shown;
+    }
+    if (!shown) out += "  (no pickups with an item)\n";
+}
+
 static void CmdLoot(const console::Args& a, std::string& out) {
     if (a.size() > 2 && a[1] == "on")  g_enabled = a[2] == "1";
     if (a.size() > 1 && a[1] == "off") g_enabled = false;
+    if (a.size() > 2 && a[1] == "state") g_sendState = a[2] == "1";
+    if (a.size() > 1 && a[1] == "items") { ListPickupItems(a.size() > 2 ? atoi(a[2].c_str()) : 20, out); return; }
     if (a.size() > 3 && a[1] == "test") {
         // loot test <templateId> <level> : spawn one locally (host will mirror it to clients)
         UWorld* w = GetWorld();
@@ -174,17 +322,21 @@ static void CmdLoot(const console::Args& a, std::string& out) {
         AActor* p = Rva<std::remove_pointer_t<Fn_SpawnPickupFromItemID>>(es2rva::UGameplayLib_SpawnPickupFromItemID)(
             (UObject*)w, FName::Make(a[2]), &loc, atoi(a[3].c_str()), &rot, &ok);
         out += Format("spawned %s ok=%d at (%.0f %.0f %.0f)\n", p ? GetName((UObject*)p).c_str() : "nothing", (int)ok, loc.X, loc.Y, loc.Z);
-        // no explicit broadcast here: the SpawnPickupFromItem hook inside this call already announced it
+        if (UObject* item = PickupItem(p))
+            out += Format("  item seed=%d rarity=%d lvl=%d\n", UE_FIELD(int32_t, item, es2off::UItem::Seed),
+                          (int)UE_FIELD(uint8_t, item, es2off::UItem::Rarity), UE_FIELD(int32_t, item, es2off::UItem::ItemLevel));
+        // no explicit broadcast here: the spawn hook inside this call already announced it
     }
     UClass* c = FindClass("/Script/ES2.PickupBase");
     int n = c ? (int)GetAllActorsOfClass(GetWorld(), c).size() : -1;
-    out += Format("loot mirroring=%d | sent=%llu applied=%llu skipped=%llu | pickups in this world: %d\n",
-                  (int)g_enabled, (unsigned long long)g_sent, (unsigned long long)g_applied,
+    out += Format("loot mirroring=%d sendState=%d | sent=%llu (exact %llu) applied=%llu (exact %llu) stateFailed=%llu skipped=%llu | pickups in this world: %d\n",
+                  (int)g_enabled, (int)g_sendState, (unsigned long long)g_sent, (unsigned long long)g_sentState,
+                  (unsigned long long)g_applied, (unsigned long long)g_appliedState, (unsigned long long)g_stateFailed,
                   (unsigned long long)g_skipped, n);
 }
 
 void Register() {
-    console::Register("loot", "loot [on 0/1|off|test <templateId> <level>] - instanced co-op loot status", CmdLoot);
+    console::Register("loot", "loot [on 0/1|off|state 0/1|items [n]|test <templateId> <level>] - instanced co-op loot status", CmdLoot);
 }
 void OnInit() {
     hooks::Install("UGameplayLib::SpawnPickupFromItem", es2rva::UGameplayLib_SpawnPickupFromItem,

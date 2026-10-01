@@ -186,7 +186,7 @@ edge-detected, rate-limited or coalesced.
   suppressed (`ApplyESPointDamage/RadialDamage` no-op'd, shield regen skipped; UE itself suppresses
   client-side gameplay spawns — `authority` keeps a spawn census plus an opt-in `guard on` block as a
   safety net, off by default) and presentation is mirrored back from the host (NPC trigger/aim `WF|WA`,
-  hitpoints `NH|HP`, deaths `ND`, damage numbers `DM`, loot `LOOT`, mission state `MT|MC|TRK`, dialog
+  hitpoints `NH|HP`, deaths `ND`, damage numbers `DM`, loot `LOOTS` (exact item state, chunked; `LOOT` = template fallback), mission state `MT|MC|TRK`, dialog
   `DLG`), applied through ES2's own setters so delegates and HUD update.
 - Cross-machine actor identity is the server-assigned `FNetworkGUID` — payloads carry guids, never
   pointers. `GetObjectFromNetGUID` is only trustworthy on a client; on the host use the round-trip-and-scan

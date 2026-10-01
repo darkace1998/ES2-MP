@@ -116,12 +116,23 @@ def main():
 
     # loot: host drops one, the client should materialise its own copy
     before = con(CLIENT, 'loot')
-    con(HOST, 'loot test coil_gun 12')
+    spawned = con(HOST, 'loot test coil_gun 12')
     time.sleep(4)
     after = con(CLIENT, 'loot')
     def applied(t):
         mm = re.search(r'applied=(\d+)', t); return int(mm.group(1)) if mm else -1
     check('loot drop mirrored to the client', applied(after) > applied(before), f'{applied(before)} -> {applied(after)}')
+    # ...and it must be the SAME item, not a re-roll from the template: ES2 items are procedural, so the
+    # seed and rarity the host generated have to arrive intact. Static values, so comparing the two
+    # machines' readings is sound here.
+    hs_ = re.search(r'item seed=(-?\d+) rarity=(\d+) lvl=(\d+)', spawned)
+    if hs_:
+        want = f'lvl={hs_.group(3)} rarity={hs_.group(2)} seed={hs_.group(1)} '
+        ok = bool(re.search(want, con(CLIENT, 'loot items 400')))
+        check("client's loot copy is the host's exact item", ok,
+              f'host seed={hs_.group(1)} rarity={hs_.group(2)} lvl={hs_.group(3)}')
+    else:
+        check("client's loot copy is the host's exact item", False, 'host did not report the spawned item')
 
     # --- the client's own ship must be fully built locally (weapons + equipment) ---
     cw = con(CLIENT, 'shipdata weapons')

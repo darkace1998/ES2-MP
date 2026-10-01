@@ -1077,3 +1077,26 @@ restore count; `verify.py` asserts both players report the same speed (30/30).
 
 **Snapshotting at `PostLogin` is too late** — the values are already 4500 by then, so the reset happens
 earlier in the join than any hook the mod has. Hence the rolling baseline rather than a before/after pair.
+
+## Loot drops are the host's exact item, not a re-roll (2026-10-01)
+
+ES2 items are procedural: `UItem::Seed`, rarity, affix and attribute rolls are generated per instance, so
+announcing a drop as "template + level" (`LOOT`) gave every client a different item from the one the host
+saw fall. The host now exports the generated item with `UItem::GetItemState` (member, `(this, sret)`,
+constructs into the sret buffer — verified at 0x5E9B958) and `UScriptStruct::ExportText` on
+`FItemState` (464 bytes, TArrays + TMaps), and sends it chunked as
+`LOOTS|<drop>|<seq>|<total>|<x>|<y>|<z>|<chunk>` (480-char chunks, like the ship blob). The client
+imports it into a constructed `FItemState`, rebuilds the item with `UItem::CreateItemFromState` (pure
+data: `NewObject<UItem>` + template/affix/attribute lookups, no world or player data, so it is safe on a
+client) and spawns it through `SpawnPickupFromItem` on the tick. `LOOT` remains the fallback when the
+export fails; `loot state 0` forces it.
+
+Verified: `loot test coil_gun 12` on the host -> client pickup with the same seed/rarity/level
+(`loot items` on both sides), checked by `verify.py`.
+
+Seen while testing: started from the post-jump autosave (S01L01), `verify.py`'s ship-speed check failed —
+host MaxSpeedBackward 35000, client 59500 — while the same build passes on the S01L02 save (7650 both).
+The host's speed guard (`LocalShipSpeedTick`) baselined 35000 at `listen` and kept restoring it over the
+"reset to 4500"; the client's 59500 is ES2's own value (no restore logged). Not yet explained. Also note
+`coop-session.sh` defaults to the NEWEST autosave, and `verify.py --travel` creates one, so the default
+test save drifts — pin it with `--save` when comparing runs.

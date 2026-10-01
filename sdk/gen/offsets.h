@@ -457,6 +457,12 @@ namespace es2off {
     constexpr uint32_t BaseValue = 0x0; // float (size 4) from FBuffableFloat
     constexpr uint32_t CurrentValue = 0x30; // float (size 4) from FBuffableFloat
   }
+  namespace FItemState {
+    constexpr uint32_t __size = 464;
+    constexpr uint32_t ItemTemplateID = 0x0; // FName (size 8) from FItemState
+    constexpr uint32_t ItemLevel = 0x10; // int (size 4) from FItemState
+    constexpr uint32_t Amount = 0x1C; // int (size 4) from FItemState
+  }
   namespace UPlayerData {
     constexpr uint32_t __size = 8624;
     constexpr uint32_t Ships = 0x468; // TArray<FShipData,TSizedDefaultAllocator<32> > (size 16) from UPlayerData

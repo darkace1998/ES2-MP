@@ -160,6 +160,9 @@ RVAS = {
     'UGameplayLib_SpawnPickupFromItemID': 'public: static class APickupBase * __cdecl UGameplayLib::SpawnPickupFromItemID(class UObject *, class FName, struct UE::Math::TVector<double> const &, int, struct UE::Math::TRotator<double> const &, bool &)',
     'UGameplayLib_SpawnPickups': 'public: static bool __cdecl UGameplayLib::SpawnPickups(class UObject *, class TArray<struct FPickupEntry, class TSizedDefaultAllocator<32>> const &, struct UE::Math::TVector<double> const &, struct UE::Math::TRotator<double> const &, class TArray<class APickupBase *, class TSizedDefaultAllocator<32>> &)',
     'UInventory_GetFirstCargoItem': 'public: class UItem * __cdecl UInventory::GetFirstCargoItem(void)',
+    'FItemState_StaticStruct': 'public: static class UScriptStruct * __cdecl FItemState::StaticStruct(void)',
+    'UItem_GetItemState': 'public: struct FItemState __cdecl UItem::GetItemState(void)',
+    'UItem_CreateItemFromState': 'public: static class UItem * __cdecl UItem::CreateItemFromState(struct FItemState const &)',
     # ---- missions / dialog / xp ----
     'UMissionLib_UpdateTaskInPlayerData': 'public: static void __cdecl UMissionLib::UpdateTaskInPlayerData(class AMissionTaskBase *, bool, bool)',
     'UMissionLib_FindTaskInPlayerData': 'public: static struct FTaskSaveGameData * __cdecl UMissionLib::FindTaskInPlayerData(class FName)',
@@ -269,6 +272,7 @@ OFFSETS = {
     'USteamNetDriver': ['bIsPassthrough'],
     'UShipMovementComponent': ['MaxSpeedBackward', 'MaxSpeedStrafe', 'MaxSpeedHover'],
     'FBuffableFloat': ['BaseValue', 'CurrentValue'],
+    'FItemState': ['ItemTemplateID', 'ItemLevel', 'Amount'],
     'UPlayerData': ['Ships', 'ShipsSaveState', 'CurrentShip', 'CompletedMissions', 'MissionSaveState', 'TrackedMainMission', 'TrackedSideMission', 'TrackedJob', 'Credits', 'PlayerLevel', 'XP'],
     'FTaskSaveGameData': ['TaskID', 'TaskState', 'Stage', 'Progress', 'LocationID', 'StationID', 'TimeStamp', 'bIsMission'],
     'AMissionBase': ['MissionTaskID'],
