@@ -24,6 +24,7 @@
 #include <vector>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 
 using namespace ue;
 using es2coop::Format;
@@ -82,7 +83,133 @@ static uint64_t g_snapshotSent = 0;
 
 // Client ops replayed on the tick instead of in the receive path (see OnClientOp).
 static std::vector<std::pair<std::string, std::string>> g_deferred;
-void ResetSession() { g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false; }
+// ---------------------------------------------------------------- records the client does not have
+// A client only applies MT deltas to task records its own save already holds; a task the host's save has
+// and the client's does not (the players are at different points of the campaign) used to be skipped for
+// the whole session. The client now asks for it (MREQ|<id>), the host exports its FTaskSaveGameData
+// (UScriptStruct::ExportText -- the record carries TArray/TMap members, so text is the safe transport,
+// as for ships and loot) and sends it chunked behind the join snapshot (MREC|<id>|<seq>|<total>|<chunk>),
+// and the client imports it and appends it to UPlayerData::MissionSaveState through ES2's own
+// TArray<FTaskSaveGameData>::Insert, which allocates and copy-constructs properly.
+using Fn_StaticStruct     = UObject* (*)();
+using Fn_InitializeStruct = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
+using Fn_DestroyStruct    = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
+using Fn_ExportText       = void (*)(UObject* scriptStruct, FString* out, const void* value, const void* defaults, UObject* owner, int portFlags, UObject* exportRootScope, bool allowNativeOverride);
+using Fn_ImportText       = const wchar_t* (*)(UObject* scriptStruct, const wchar_t* buffer, void* value, UObject* owner, int portFlags, void* errorText, const FString* structName, bool allowNativeOverride);
+using Fn_TaskArrayInsert  = int (*)(void* thisArray, const void* items, int index);   // (this, items, index), verified at 0x5D8C730
+static constexpr size_t kRecordChunk = 480;
+static constexpr double kRequestRetry = 30.0;     // s before the same missing record is asked for again
+static double g_wsNow = 0;
+static std::map<std::string, double> g_requested;         // client: id -> when we asked
+static std::map<std::string, std::string> g_latestMT;     // client: newest MT body per requested id
+static std::map<std::string, std::string> g_recordParts;  // client: id -> chunks so far
+static std::vector<std::pair<std::string, std::string>> g_recordsDue;   // client: (id, text) for the tick
+static uint64_t g_recordsRequested = 0, g_recordsServed = 0, g_recordsAdded = 0, g_recordsFailed = 0;
+
+static UObject* TaskStruct() { return Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FTaskSaveGameData_StaticStruct)(); }
+static void* FindRecord(const std::string& id) {
+    return Rva<std::remove_pointer_t<Fn_FindTaskInPlayerData>>(es2rva::UMissionLib_FindTaskInPlayerData)(FName::Make(id));
+}
+
+// Client: ask once per kRequestRetry for a record we lack, remembering the update that prompted it.
+static void RequestRecord(const std::string& id, const std::string& mtBody) {
+    g_latestMT[id] = mtBody;
+    auto it = g_requested.find(id);
+    if (it != g_requested.end() && g_wsNow - it->second < kRequestRetry) return;
+    if (g_requested.size() > 2048) g_requested.clear();
+    g_requested[id] = g_wsNow;
+    if (coop::SendToServer("MREQ|" + id)) ++g_recordsRequested;
+}
+
+// Host: export our record and queue it for that player behind anything already queued for them.
+static void ServeRecord(APlayerController* pc, const std::string& id) {
+    void* rec = FindRecord(id);
+    UObject* ss = TaskStruct();
+    if (!rec || !ss) { LOGF("[world] %s asked for task '%s', which this save has no record of", GetName((UObject*)pc).c_str(), id.c_str()); return; }
+    FString text;
+    Rva<std::remove_pointer_t<Fn_ExportText>>(es2rva::UScriptStruct_ExportText)(ss, &text, rec, nullptr, nullptr, 0, nullptr, true);
+    const std::string t = text.ToUtf8();
+    if (t.empty()) return;
+    std::vector<std::string> parts;
+    for (size_t off = 0; off < t.size(); ) {
+        size_t n = t.size() - off;
+        if (n > kRecordChunk) n = kRecordChunk;
+        if (off + n < t.size()) while (n > 1 && ((unsigned char)t[off + n] & 0xC0) == 0x80) --n;   // UTF-8 boundary
+        parts.push_back(t.substr(off, n));
+        off += n;
+    }
+    JoinSnapshot* q = nullptr;
+    for (auto& e : g_joinQueue) if (e.pc == pc) { q = &e; break; }
+    if (!q) { g_joinQueue.push_back(JoinSnapshot{pc, {}, 0}); q = &g_joinQueue.back(); }
+    for (size_t i = 0; i < parts.size(); ++i)
+        q->msgs.push_back(Format("MREC|%s|%zu|%zu|", id.c_str(), i, parts.size()) + parts[i]);
+    ++g_recordsServed;
+}
+
+// Client: a chunk of a record. The id has no '|' (it is an FName), the chunk is everything after the 4th.
+static bool ReceiveRecordChunk(const std::string& body) {
+    size_t b1 = body.find('|'); if (b1 == std::string::npos) return true;
+    size_t b2 = body.find('|', b1 + 1); if (b2 == std::string::npos) return true;
+    size_t b3 = body.find('|', b2 + 1); if (b3 == std::string::npos) return true;
+    const std::string id = body.substr(0, b1);
+    const size_t seq = strtoul(body.c_str() + b1 + 1, nullptr, 10), total = strtoul(body.c_str() + b2 + 1, nullptr, 10);
+    std::string& acc = g_recordParts[id];
+    if (seq == 0) acc.clear();
+    acc += body.substr(b3 + 1);
+    if (seq + 1 < total) return true;
+    if (g_recordsDue.size() < 512) g_recordsDue.emplace_back(id, std::move(acc));
+    g_recordParts.erase(id);
+    return true;
+}
+
+static bool ApplyTask(const std::string& body);
+
+// Client, on the tick: build the record and append it to our own save state.
+static bool AddRecord(const std::string& id, const std::string& text) {
+    if (FindRecord(id)) return true;                         // appeared meanwhile: nothing to add
+    UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
+    UObject* ss = TaskStruct();
+    if (!pd || !ss) return false;
+    void* mem = Malloc(es2off::FTaskSaveGameData::__size, 16);
+    memset(mem, 0, es2off::FTaskSaveGameData::__size);
+    Rva<std::remove_pointer_t<Fn_InitializeStruct>>(es2rva::UScriptStruct_InitializeStruct)(ss, mem, 1);
+    std::wstring w = es2coop::Utf8ToWide(text);
+    FString name(std::string("TaskSaveGameData"));
+    const wchar_t* rest = Rva<std::remove_pointer_t<Fn_ImportText>>(es2rva::UScriptStruct_ImportText)(ss, w.c_str(), mem, nullptr, 0, nullptr, &name, true);
+    bool ok = rest && UE_FIELD(FName, mem, es2off::FTaskSaveGameData::TaskID) == FName::Make(id);
+    if (ok) {
+        struct { void* Data; int32_t Num, Max; } one{mem, 1, 1};
+        g_applying = true;
+        Rva<std::remove_pointer_t<Fn_TaskArrayInsert>>(es2rva::TArray_FTaskSaveGameData_Insert)(
+            reinterpret_cast<char*>(pd) + es2off::UPlayerData::MissionSaveState, &one,
+            UE_FIELD(TArray<char>, pd, es2off::UPlayerData::MissionSaveState).Num);
+        g_applying = false;
+    }
+    Rva<std::remove_pointer_t<Fn_DestroyStruct>>(es2rva::UScriptStruct_DestroyStruct)(ss, mem, 1);
+    Free(mem);
+    return ok;
+}
+
+static void DrainRecords() {
+    if (g_recordsDue.empty()) return;
+    std::vector<std::pair<std::string, std::string>> due;
+    due.swap(g_recordsDue);
+    for (auto& [id, text] : due) {
+        if (!AddRecord(id, text)) { ++g_recordsFailed; LOGF("[world] could not add task record '%s' (%zu chars)", id.c_str(), text.size()); continue; }
+        ++g_recordsAdded;
+        g_requested.erase(id);
+        LOGF("[world] added task record '%s' from the host's save", id.c_str());
+        // An MT newer than the host's export can overtake the queued record; it was parked, apply it now.
+        auto mt = g_latestMT.find(id);
+        if (mt != g_latestMT.end()) { ApplyTask(mt->second); g_latestMT.erase(mt); }
+        g_indicatorsDirty = true;
+    }
+}
+
+void ResetSession() {
+    g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false;
+    g_requested.clear(); g_latestMT.clear(); g_recordParts.clear(); g_recordsDue.clear();
+}
 
 // ---------------------------------------------------------------- mission mirroring
 static void BroadcastTask(void* task) {
@@ -141,11 +268,9 @@ static bool ApplyTask(const std::string& body) {
     FName taskId = FName::Make(id);
     void* rec = Rva<std::remove_pointer_t<Fn_FindTaskInPlayerData>>(es2rva::UMissionLib_FindTaskInPlayerData)(taskId);
     if (!rec) {
-        // The client has no record for this task. That happens when the two players' saves differ; a full
-        // snapshot on join covers the common case, and creating records from scratch would mean
-        // constructing FTaskSaveGameData (320 bytes with TArray/TMap members) — deliberately not done here.
-        static int warned = 0;
-        if (warned++ < 10) LOGF("[world] no local record for task '%s' (state %d) — skipped", id.c_str(), state);
+        // The players' saves differ: ask the host for its whole record (see RequestRecord). This update
+        // is parked and re-applied once the record exists.
+        RequestRecord(id, body);
         return true;
     }
     g_applying = true;
@@ -364,7 +489,12 @@ static void DrainJoinQueue() {
 }
 
 // ---------------------------------------------------------------- dispatch
-bool OnServerOp(APlayerController*, const std::string&, const std::string&) { return false; }
+bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
+    if (op != "MREQ") return false;
+    if (g_syncMissions && coop::CurrentRole() == coop::Role::Host && from && !body.empty() && body.size() < 256)
+        ServeRecord(from, body);
+    return true;
+}
 
 // TRK, DLG, XP and MR call into ES2 code that fires delegates the HUD's Blueprints are bound to (the
 // XP bar animation, the dialog widget, the tracker), and handlers run inside the net receive path where
@@ -374,6 +504,7 @@ bool OnServerOp(APlayerController*, const std::string&, const std::string&) { re
 bool OnClientOp(const std::string& op, const std::string& body) {
     if (op == "MT")  return ApplyTask(body);
     if (op == "MC")  return ApplyMissionCompleted(body);
+    if (op == "MREC") return ReceiveRecordChunk(body);
     if (op == "TRK" || op == "DLG" || op == "XP" || op == "MR") {
         if (g_deferred.size() < 256) g_deferred.emplace_back(op, body);
         return true;
@@ -394,8 +525,10 @@ static void DrainDeferred() {
 }
 
 void Tick(float dt, bool isHost) {
+    g_wsNow += dt;
     if (isHost) { DrainJoinQueue(); return; }
     DrainDeferred();
+    DrainRecords();
     if (!g_indicatorsDirty) return;
     // Refreshing walks every registered marker and does path-finding, so coalesce it.
     g_refreshAccum += dt;
@@ -427,6 +560,19 @@ static void CmdWorld(const console::Args& a, std::string& out) {
         Rva<std::remove_pointer_t<Fn_AddNonItemRewards>>(es2rva::UMissionLib_AddNonItemRewards)(rewards, &mt, &fg, &none);
         out += "granted\n";
     }
+    // record <taskId>: this machine's whole record as exported text -- size and FNV-1a hash, so the host's
+    // and a client's copy can be compared field for field without shipping the text around.
+    if (a.size() > 2 && a[1] == "record") {
+        void* rec = FindRecord(a[2]);
+        UObject* ss = TaskStruct();
+        if (!rec || !ss) { out += "no record " + a[2] + "\n"; return; }
+        FString text;
+        Rva<std::remove_pointer_t<Fn_ExportText>>(es2rva::UScriptStruct_ExportText)(ss, &text, rec, nullptr, nullptr, 0, nullptr, true);
+        const std::string t = text.ToUtf8();
+        uint32_t h = 2166136261u; for (unsigned char c : t) { h ^= c; h *= 16777619u; }
+        out += Format("record %s: %zu chars hash=%08X\n  %s\n", a[2].c_str(), t.size(), h, t.substr(0, 240).c_str());
+        return;
+    }
     if (a.size() > 1 && a[1] == "refresh")  { Rva<std::remove_pointer_t<Fn_RefreshIndicators>>(es2rva::UMapLib_RefreshMissionAndWaypointIndicators)(); out += "indicators refreshed\n"; }
     // (XP is SENT by attribution.cpp -- see `attribution` for that counter; only the apply side is here.)
     out += Format("missions=%d dialog=%d xp=%d | sent: tasks=%llu dialog=%llu snapshot=%llu | applied: tasks=%llu dialog=%llu xp=%.1f\n",
@@ -440,6 +586,9 @@ static void CmdWorld(const console::Args& a, std::string& out) {
                       UE_FIELD(int, pd, es2off::UPlayerData::Credits),
                       UE_FIELD(int, pd, es2off::UPlayerData::PlayerLevel),
                       UE_FIELD(float, pd, es2off::UPlayerData::XP));
+    out += Format("records: requested=%llu served=%llu added=%llu failed=%llu pending=%d\n",
+                  (unsigned long long)g_recordsRequested, (unsigned long long)g_recordsServed,
+                  (unsigned long long)g_recordsAdded, (unsigned long long)g_recordsFailed, (int)g_requested.size());
     out += Format("cached tasks: %d\n", (int)g_taskCache.size());
     int n = 0;
     for (auto& [key, s] : g_taskCache) {
@@ -543,7 +692,7 @@ static void CmdCutscene(const console::Args&, std::string& out) {
 }
 
 void Register() {
-    console::Register("world", "world [missions 0/1|dialog 0/1|xp 0/1|rewards 0/1|grant <xp> <cr> <standing>|items 0/1|refresh] - shared world-state sync status", CmdWorld);
+    console::Register("world", "world [missions 0/1|dialog 0/1|xp 0/1|rewards 0/1|grant <xp> <cr> <standing>|items 0/1|refresh|record <taskId>] - shared world-state sync status", CmdWorld);
     console::Register("missions", "missions [taskIdFilter] - mission task actors and this machine's PlayerData records", CmdMissions);
     console::Register("cutscene", "cutscene - cutscenes this machine has seen (name + proxy count)", CmdCutscene);
 }

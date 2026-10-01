@@ -256,7 +256,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
   carry `RemainingMissileLockTime` across the call.
 - **XP-on-kill is verified** (2026-08-24): a client's kill pays the client and not the host, checked by `verify.py`. Real kills award nothing in the test save for reasons that are ES2's design, not a bug — see the section below.
 - **Docking, stations, and mission *item* rewards** are not mirrored; `UMissionLib::AddNonItemRewards` is mapped (XP + credits + job score — it does *not* grant faction standing) but not yet hooked.
-- **Mission records that only one side has.** The client applies deltas to existing `FTaskSaveGameData` records; creating one from scratch (320 bytes with TArray/TMap members) is deliberately not attempted.
+- ~~**Mission records that only one side has.**~~ Done 2026-10-01 — see "Task records the client's save lacks" below.
 
 ## Perf note (user tip): prefer `-dx11` (DXVK) over DX12 (vkd3d) on this machine.
 
@@ -1149,3 +1149,19 @@ client at the main menu showed `JOIN  Host (1/4)` (screenshot), a pick + load jo
 `UUiLib::ClearWidgetStacks -> WidgetStacks::DestroyAllWidgets` (null read) — reproduced with the menu
 injection off (`menu on 0`), so it is ES2's widget stack state on a main menu reached that way. Players
 load through the menu's own LOAD screen and the harness loads from EntryMap; neither hits it.
+
+## Task records the client's save lacks (2026-10-01)
+
+`MT` only updates records the client already has, so a host further into the campaign used to leave the
+client's mission log silently behind. Now a missing record is requested (`MREQ|<id>`, once per 30 s per
+id); the host exports its `FTaskSaveGameData` with `UScriptStruct::ExportText` and queues it, chunked, on
+the same paced per-player queue as the join snapshot (`MREC|<id>|<seq>|<total>|<chunk>`); the client
+imports it into a constructed struct on the tick and appends it with ES2's own
+`TArray<FTaskSaveGameData>::Insert(const TArray&, int)` (0x5D8C718, `(this, items, index)`, 320-byte
+elements), which grows the array and copy-constructs the TArray/TMap members. The `MT` that triggered the
+request is parked and re-applied after the insert, because a live update can overtake the queued record.
+
+Verified with mismatched saves (host `ES2__AUTO_2026.08.24-22.40.36`, client the older
+`ES2__AUTO_2026.08.20-12.44.41` from `run/backup`): the client lacked 5 records, requested 5, added 5,
+0 failed, and `world record <id>` (exported text, size + FNV-1a) is identical on both machines for all
+five. `verify.py` 32/32 on that session, 34/34 (`--travel`) on a same-save session.
