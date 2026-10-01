@@ -7,6 +7,46 @@ Every release is pinned to one game build: the mod compares the game exe's PE ti
 baked into its SDK headers and disables itself if they differ, so after a game patch it stays inert until
 it is regenerated and rebuilt.
 
+## [0.3.0] - 2026-10-01
+
+A feature release on top of a second audit. Every change below was tested live on the two-instance
+harness: `verify.py` is green on this build (up to 34/34 with `--travel`), on three different saves.
+Everyone in a session must run the same version — loot, cutscenes, task records and LAN discovery add new
+messages, and older builds ignore them.
+
+### Added
+- **Loot is the host's exact item.** ES2 items are procedural, so a client used to get a re-roll of the
+  dropped template — different stats, rarity and affixes. The host now sends the generated item's full
+  state and the client rebuilds that exact item. `loot items` lists the rolls on either machine.
+- **Join a friend while the game is already running.** Steam's **Join Game** on a running ES2 now
+  connects — straight away from a loaded game, or as soon as you load one from the main menu.
+- **LAN games in the main menu.** A host on a LAN announces itself (UDP 27200); with MULTIPLAYER off, the
+  top-right rows list every game found as **JOIN <name> (n/4)**. No typed IP or console needed.
+- **Mission records a client's save lacks** are sent by the host, so a client behind the host in the
+  campaign gets the host's whole task record instead of silently skipped updates.
+- **Cutscenes play for clients.** A cutscene the host plays now plays on every client too, and ends there
+  when the host's ends or is skipped.
+
+### Fixed
+- **Ships flew at the wrong side/back/hover speed.** The speed guard remembered the highest value it had
+  seen, which locked in a post-jump arrival boost (35000 instead of 4500) for a whole session. It now
+  checks against ES2's own formula. A client that connected during the arrival phase also kept the
+  cruise boost for good; ships now leave cruise mode properly when torn down.
+- **Ore nodes exploded ~8 s after being mined** on clients (a ship death effect on a rock).
+- **Trigger presses, XP, mission rewards, dialog and the mission tracker** ran game logic inside the
+  network receive path; they are applied on the next tick now.
+- **The host could not leave a session it was alone in** — main menu and load game were blocked even
+  with nobody connected. They are only blocked while another player is connected.
+- **The join snapshot missed progress made before hosting**; it is now built from the host's save.
+- The host shows its Steam name in the lobby instead of "host"; a client's player id resets per session;
+  players behind one router no longer share a loadout identity; NPC deaths are not announced for actors
+  without a hull; releasing one trigger no longer slows the other's aim updates.
+
+### Changed
+- The console's raw-memory and arbitrary-call commands (`peek set call exec load delegate`) only run when
+  the game is started with `ES2COOP_DEV=1` — anything on the machine can reach the console port.
+  `connect`, `listen`, `status` and the rest are unaffected.
+
 ## [0.2.3] - 2026-08-26
 
 An audit release. A full read-through of `mod/src`, `scripts/` and `tools/` turned up 46 defects, fixed
@@ -205,6 +245,8 @@ listen server built on the engine's own actor replication.
 - NPC explosions were inconsistent — they now play when the ship is actually destroyed rather than when
   its hull reaches zero, and no longer depend on a Blueprint function that only ships have.
 
+[0.3.0]: https://github.com/darkace1998/ES2-MP/releases/tag/v0.3.0
+[0.2.3]: https://github.com/darkace1998/ES2-MP/releases/tag/v0.2.3
 [0.2.2]: https://github.com/darkace1998/ES2-MP/releases/tag/v0.2.2
 [0.2.1]: https://github.com/darkace1998/ES2-MP/releases/tag/v0.2.1
 [0.2.0]: https://github.com/darkace1998/ES2-MP/releases/tag/v0.2.0
