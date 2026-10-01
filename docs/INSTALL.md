@@ -125,7 +125,9 @@ python3 scripts/console.py 27100 "connect <host-ip>:7777"
 ```
 
 The console listens on `127.0.0.1:27100` (set `ES2COOP_CONSOLE_PORT` to change it). It is also the
-place to inspect a running session — `status`, `players`, `coop`, `net`.
+place to inspect a running session — `status`, `players`, `coop`, `net`. Anything on this machine can
+reach that port, so the commands that read raw memory or call arbitrary game functions (`peek`, `set`,
+`call`, `exec`, `load`, `delegate`) only run when the game was started with `ES2COOP_DEV=1`.
 
 ## Uninstall
 

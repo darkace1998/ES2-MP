@@ -107,11 +107,16 @@ void ApplyOriginShiftPolicy(bool multiplayer) {
 }
 
 // ---------------------------------------------------------------- travel redirect
+// The front end is where a session ends, not a location the clients should follow the host to.
+static bool IsFrontEndMap(const std::string& m) {
+    return m.find("MainMenu") != std::string::npos || m.find("EntryMap") != std::string::npos;
+}
+
 static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, const void* options) {
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
-    if (g_coopTravel && nm == 2 /*ListenServer*/ && players::Count() > 1) {
-        std::string lvl = levelName.ToString();
+    std::string lvl = levelName.ToString();
+    if (g_coopTravel && nm == 2 /*ListenServer*/ && players::Count() > 1 && !IsFrontEndMap(lvl)) {
         std::string opt = options ? reinterpret_cast<const FString*>(options)->ToUtf8() : std::string();
         ++g_redirects;
         if (g_mode == "servertravel") {
@@ -158,6 +163,14 @@ void Tick(float dt, bool isHost) {
     int nm = GetNetMode(w);
     std::string world = WorldName(w);
     bool inGameplayMap = !world.empty() && world != "EntryMap" && world != "EmptyTransitionMap" && world != "Map_MainMenu";
+
+    // A jump that ends at the front end is the end of hosting, whatever the OpenLevel said. Left set,
+    // g_wasHosting turned the next single-player save load into a listen server nobody asked for.
+    if (g_wasHosting && IsFrontEndMap(world)) {
+        LOGF("[travel] back at the front end — not re-arming the listen server");
+        g_wasHosting = false;
+        g_relistenAt = 0;
+    }
 
     if (g_wasHosting && nm == 0 /*Standalone*/ && inGameplayMap) {
         // the jump finished and the Listen option was lost with the absolute travel: host again

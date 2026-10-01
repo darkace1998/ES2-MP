@@ -106,8 +106,21 @@ static void ApplyFireOnHost(APlayerController* pc, int which, bool down) {
     ++g_fireApplied;
 }
 
+static bool g_triggerDown[2] = {false, false};
+// Host: client trigger presses, applied on the tick (see OnServerOp "F").
+struct PendingHostFire { APlayerController* pc; int which; bool down; };
+static std::vector<PendingHostFire> g_pendingHostFire;
+static void HostFireTick() {
+    if (g_pendingHostFire.empty()) return;
+    std::vector<PendingHostFire> due;
+    due.swap(g_pendingHostFire);
+    for (const PendingHostFire& f : due)
+        if (players::ByController(f.pc)) ApplyFireOnHost(f.pc, f.which, f.down);   // still a live player
+}
+
 static void SendFire(int which, bool down) {
-    g_firingNow = down;
+    g_triggerDown[which ? 1 : 0] = down;
+    g_firingNow = g_triggerDown[0] || g_triggerDown[1];   // releasing one trigger must not slow the other's aim
     if (!g_routeFire) return;
     coop::SendToServer(Format("F|%d|%d", which, down ? 1 : 0));
     ++g_fireSent;
@@ -322,20 +335,36 @@ static bool ApplyNpcAim(const std::string& body) {
     return true;
 }
 
+// WF arrives inside the net receive path, and StartFire fires the weapon there and then (projectile,
+// muzzle FX, Blueprint events). Queue it and pull the trigger on the tick instead.
+struct PendingNpcFire { uint64_t guid; int cat; bool down; };
+static std::vector<PendingNpcFire> g_pendingNpcFire;
+
 static bool ApplyNpcFire(const std::string& body) {
     unsigned long long guid = 0; int cat = 0, down = 0;
     if (sscanf(body.c_str(), "%llu|%d|%d", &guid, &cat, &down) != 3) return true;
+    if (g_pendingNpcFire.size() < 256) g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, down != 0});
+    return true;
+}
+
+static void ApplyNpcFireNow(uint64_t guid, int cat, int down) {
     AActor* best = ActorFromNetGuid(guid);
-    if (!best) { ++g_npcFireUnresolved; return true; }
+    if (!best) { ++g_npcFireUnresolved; return; }
     const char* prop = cat == 0 ? "PrimaryWeapons" : "SecondaryWeapons";
     UObject* wc = nullptr;
     for (auto& p : GetProperties((UStruct*)GetClass((UObject*)best), true))
         if (p.Name == prop) { wc = UE_FIELD(UObject*, best, p.Offset); break; }
-    if (!wc || !IsValidObject(wc)) { ++g_npcFireUnresolved; return true; }
+    if (!wc || !IsValidObject(wc)) { ++g_npcFireUnresolved; return; }
     if (!down) { g_npcAim.erase(wc); g_npcAutoAim.erase(wc); g_npcLock.erase(wc); }                        // stop tracking a weapon that went quiet
     if (down) o_StartFire(wc); else o_StopFire(wc);        // originals: never re-enter our own hook
     ++g_npcFireApplied;
-    return true;
+}
+
+static void ClientNpcFireTick() {
+    if (g_pendingNpcFire.empty()) return;
+    std::vector<PendingNpcFire> due;
+    due.swap(g_pendingNpcFire);
+    for (const PendingNpcFire& f : due) ApplyNpcFireNow(f.guid, f.cat, f.down);
 }
 
 // ---------------------------------------------------------------- aim sync
@@ -650,7 +679,8 @@ void ClientAimTick(float dt) {
         AActor* lt = GetLock(wc);
         if (lt) lock[cat] = NetGuidOf((const UObject*)lt);
         AActor* a = UE_FIELD(AActor*, wc, es2off::UWeaponComponent::CurrentAutoAimTarget);
-        if (a && IsValidObject((UObject*)a)) aa[cat] = NetGuidOf((const UObject*)a);
+        if (a && !IsValidObject((UObject*)a)) a = nullptr;      // never read through a dead pointer below
+        if (a) aa[cat] = NetGuidOf((const UObject*)a);
         if (!primary) primary = a ? a : lt;
     });
     // Send where WE see that target too. The host cannot correct for the position desync without it,
@@ -976,6 +1006,14 @@ static double g_hostNpcCacheAge = 0;
 static size_t g_hostNpcCursor = 0;
 
 
+// Death FX are a ship thing. Mines and ore nodes (ProximityMineBase, MinableBase) are plain AActors: the
+// client's AESPawn::Destroyed hook never sees them go, so an announced ore death sat in g_dying until the
+// 8 s deadline and then blew a ship explosion where the rock had been.
+static bool IsPawnActor(AActor* a) {
+    UClass* esPawn = FindClass("ESPawn");
+    return esPawn && IsA((UObject*)a, esPawn);
+}
+
 // Announcing a death by POLLING is too late. HostNpcHpTick runs at 8 Hz over 8 NPCs a tick, so an ND
 // could go out ~125 ms after the kill, and the client then defers one more frame off the receive path.
 // By then the host has usually destroyed the actor and replication has taken the client's copy with it,
@@ -990,7 +1028,11 @@ static void AnnounceNpcDeath(AActor* act) {
     if (!act || !IsValidObject((UObject*)act)) return;
     if (!g_npcHpSync || players::Count() < 2) return;
     if (players::ByPawn(act)) return;                       // a player dying is the respawn path's job
-    if (GetHealthRatio(act) > 0.001f) return;               // shield/armor depleted, not the hull
+    if (!IsPawnActor(act)) return;                          // see IsPawnActor: no ship explosion for ore
+    // -1 means no hull was found at all, which is not a death either -- treating it as one announced a
+    // shield or armour depletion as a kill and the client exploded a live NPC at the deadline.
+    const float hull = GetHealthRatio(act);
+    if (hull < 0.f || hull > 0.001f) return;                // shield/armor depleted, not the hull
     NpcHp& last = g_npcHpLast[act];
     if (last.announcedDead) return;
     uint64_t guid = NetGuidOf((const UObject*)act);
@@ -1071,7 +1113,7 @@ static void HostNpcHpTick(float dt) {
             continue;
         }
         last = NpcHp{hull, shield, armor, wasDead};
-        if (hull <= 0.001f && !last.announcedDead) {
+        if (hull <= 0.001f && !last.announcedDead && IsPawnActor(act)) {
             last.announcedDead = true;
             uint64_t dg = NetGuidOf((const UObject*)act);
             if (dg) { coop::SendToAllClients(Format("ND|%llu", (unsigned long long)dg)); ++g_npcDeathsSent; }
@@ -1385,12 +1427,15 @@ static bool ApplyNpcDeath(const std::string& body) {
     if (!g_npcDeathFx) return true;
     unsigned long long guid = 0;
     if (sscanf(body.c_str(), "%llu", &guid) != 1) return true;
-    ++g_deathsRx;
     // Resolving here is a pure lookup -- no ProcessEvent -- so it is safe on the receive path, and this
     // is the moment the proxy is most certainly still around (the host announces before destroying it).
     // Nothing is played yet: we only remember that this actor is doomed, and the FX goes off when it
     // actually dies (H_ESPawnDestroyed). See the note above.
     AActor* act = ActorFromNetGuid(guid);
+    // An older host may still announce ore/mines: not a death this side plays, so not counted either
+    // (deathsRx must stay deathsPlayed + the two loss counters).
+    if (act && !IsPawnActor(act)) return true;
+    ++g_deathsRx;
     if (!act) { ++g_deathsNoActorAtRx; return true; }
     g_dying[act] = guid;
     g_dyingSince[act] = g_fxNow;
@@ -1400,11 +1445,14 @@ static bool ApplyNpcDeath(const std::string& body) {
 // Runs on the game thread, outside the net receive path. The safety net and the ghost queue live here.
 void ClientDeathFxTick(float dt) {
     g_fxNow += dt;
+    ClientNpcFireTick();
     RetireGhostsTick();
     if (g_dying.empty()) return;
     for (auto it = g_dying.begin(); it != g_dying.end(); ) {
         AActor* a = it->first;
-        if (!IsValidObject((UObject*)a)) {
+        // IsGarbage, not IsValidObject: a destroyed actor stays "valid" until the next GC purge, and
+        // the deadline below would then play the explosion on something that is already gone.
+        if (IsGarbage((UObject*)a)) {
             // Destroyed without our hook seeing it (or already gone): nothing left to play it on.
             ++g_deathsNoActorAtDrain;
             g_dyingSince.erase(a);
@@ -1472,7 +1520,9 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
     if (op == "F") {
         int which = 0, down = 0;
         if (sscanf(body.c_str(), "%d|%d", &which, &down) != 2) return true;
-        ApplyFireOnHost(from, which, down != 0);
+        // Pressing the trigger fires the weapon (projectile spawns, muzzle FX, Blueprint events), so it
+        // happens on the tick, not here inside the net receive path. Order is kept.
+        if (g_pendingHostFire.size() < 64) g_pendingHostFire.push_back(PendingHostFire{from, which, down != 0});
         return true;
     }
     return false;
@@ -1530,6 +1580,7 @@ void OnWorldChanged() {
     g_playerTargetGuid.clear(); g_playerTargetSeen.clear();
     g_dmgQueue.clear(); g_pendingDmg.clear(); g_pendingDeaths.clear();
     g_dying.clear(); g_dyingSince.clear();
+    g_pendingNpcFire.clear(); g_pendingHostFire.clear();
     g_explosionClass = nullptr; g_explosionSearched = false;   // classes are per-world-load in practice
     // The bodies themselves are gone with the old world; just forget them (restoring would dereference
     // freed actors, and the fresh world's proxies get converted again on sight).
@@ -1539,6 +1590,7 @@ void OnWorldChanged() {
 
 void Tick(float dt, bool isHost) {
     if (!isHost) return;
+    HostFireTick();
     HostNpcAimTick(dt);
     HostNpcHpTick(dt);
     g_healthAccum += dt;
@@ -2012,7 +2064,7 @@ void Register() {
     console::Register("combat", "combat [route 0/1|localfire 0/1|hphz N] - fire-routing status and player health", CmdCombat);
     console::Register("locktest", "locktest <playerId> <targetGuid> - set+read a lock in one call", CmdLockTest);
     console::Register("jitter", "jitter <guid> [sec] - per-frame motion steps of one NPC on THIS machine", CmdJitter);
-    console::Register("delegate", "delegate <objAddr> <hexOff> - who is bound to a multicast delegate", CmdDelegate);
+    console::Register("delegate", "delegate <objAddr> <hexOff> - who is bound to a multicast delegate", CmdDelegate, true, true);
     console::Register("npcpos", "npcpos [max] - NPC pawn positions keyed by NetGUID", CmdNpcPos);
     console::Register("guid", "guid <n> - resolve a NetGUID to an actor on this machine", CmdGuid);
     console::RegisterTick("jitter", JitterTick);

@@ -203,7 +203,9 @@ edge-detected, rate-limited or coalesced.
 Line-based TCP on `127.0.0.1:<port>`, replies end with `<<END>>`. With `ES2COOP_CONSOLE_PORT` set
 (every `launch.sh` instance) the mod binds exactly that port or logs and disables its console — so
 `run/<name>.port` is always right; only an unpinned launch scans 27100–27109.
-`console::Register(name, help, handler, onGameThread=true)`; handlers append to `out`. Game-thread
+`console::Register(name, help, handler, onGameThread=true, devOnly=false)`; handlers append to `out`.
+`devOnly` commands (`peek set call exec load delegate` — raw memory / arbitrary calls) refuse to run unless
+the game was started with `ES2COOP_DEV=1`; `launch.sh` exports it, a plain Steam launch does not. Game-thread
 commands block up to 30 s waiting for the tick — a timeout means the game is on a loading screen.
 `commands.cpp` has the generic inspection set (`objects/actors/props/class/func/call/set/exec/find`, plus
 `objtop` — live UObject count histogrammed by class, since `status objects=` is only the array high-water mark);

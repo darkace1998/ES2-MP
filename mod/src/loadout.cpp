@@ -542,6 +542,9 @@ int BuildWeaponsLocally(AActor* pawn, std::string& log) {
                 memset(mem, 0, kWeaponInfoSize * want);
                 for (int i = 0; i < want; ++i)
                     Rva<std::remove_pointer_t<Fn_WeaponInfoCtor>>(es2rva::FWeaponInfo_Ctor)(reinterpret_cast<char*>(mem) + (size_t)i * kWeaponInfoSize);
+                // An empty array can still own a buffer (Num 0, Max > 0). It holds no constructed
+                // elements, so freeing the block is all it needs -- overwriting the pointer leaked it.
+                if (slots.Data) Free(slots.Data);
                 slots.Data = reinterpret_cast<char*>(mem);
                 slots.Num = want;
                 slots.Max = want;

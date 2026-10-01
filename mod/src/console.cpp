@@ -13,7 +13,7 @@
 #include <algorithm>
 
 namespace console {
-struct Cmd { std::string help; Handler h; bool onGameThread; };
+struct Cmd { std::string help; Handler h; bool onGameThread; bool devOnly = false; };
 static std::map<std::string, Cmd> g_cmds;
 static std::mutex g_cmdsMutex;
 static std::vector<std::pair<std::string, TickFn>> g_ticks;
@@ -27,9 +27,13 @@ static std::mutex g_queueMutex;
 
 bool IsGameThread() { return g_gameThreadId != 0 && GetCurrentThreadId() == g_gameThreadId; }
 
-void Register(const std::string& name, const std::string& help, Handler h, bool onGameThread) {
+bool DevMode() {
+    static const bool dev = [] { const wchar_t* v = _wgetenv(L"ES2COOP_DEV"); return v && v[0] == L'1'; }();
+    return dev;
+}
+void Register(const std::string& name, const std::string& help, Handler h, bool onGameThread, bool devOnly) {
     std::lock_guard<std::mutex> lk(g_cmdsMutex);
-    g_cmds[name] = Cmd{help, std::move(h), onGameThread};
+    g_cmds[name] = Cmd{devOnly ? help + " [dev]" : help, std::move(h), onGameThread, devOnly};
 }
 void RegisterTick(const std::string& name, TickFn fn) {
     std::lock_guard<std::mutex> lk(g_ticksMutex);
@@ -70,6 +74,7 @@ static std::string RunNow(const std::string& line) {
     if (a.empty()) return "";
     Cmd cmd;
     if (!LookupCmd(a[0], &cmd)) return "unknown command: " + a[0] + "\n" + HelpText();
+    if (cmd.devOnly && !DevMode()) return a[0] + ": disabled (raw memory / arbitrary calls) -- start the game with ES2COOP_DEV=1\n";
     std::string out;
     try { cmd.h(a, out); } catch (const std::exception& e) { out += std::string("exception: ") + e.what() + "\n"; } catch (...) { out += "unknown exception\n"; }
     return out;

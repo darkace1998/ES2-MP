@@ -80,7 +80,9 @@ static std::vector<JoinSnapshot> g_joinQueue;
 static constexpr size_t kSnapshotPerTick = 8;
 static uint64_t g_snapshotSent = 0;
 
-void ResetSession() { g_taskCache.clear(); g_joinQueue.clear(); g_indicatorsDirty = false; }
+// Client ops replayed on the tick instead of in the receive path (see OnClientOp).
+static std::vector<std::pair<std::string, std::string>> g_deferred;
+void ResetSession() { g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false; }
 
 // ---------------------------------------------------------------- mission mirroring
 static void BroadcastTask(void* task) {
@@ -317,13 +319,35 @@ static bool ApplyRewards(const std::string& body) {
 // ---------------------------------------------------------------- snapshot on join
 void OnPlayerJoined(APlayerController* pc) {
     if (!g_syncMissions || coop::CurrentRole() != coop::Role::Host || !pc) return;
-    // Re-send every task we know about so a joiner is consistent, not just up to date from now on.
     for (auto& q : g_joinQueue) if (q.pc == pc) return;    // already queued for this controller
+    // Built from the host's own save records, not from g_taskCache: the cache only holds what changed
+    // while we were hosting, so progress made before `listen` -- and every finished task -- never
+    // reached a joiner whose save was behind.
+    UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
+    if (!pd) return;
     JoinSnapshot snap; snap.pc = pc;
-    for (auto& [key, s] : g_taskCache)
-        snap.msgs.push_back(Format("MT|%s|%d|%d|%d|%s|%s", s.id.c_str(), s.state, s.stage, s.progress,
-                                   s.locStr.c_str(), s.stationStr.c_str()));
-    LOGF("[world] queued %d cached mission task(s) for joiner %s", (int)snap.msgs.size(), GetName((UObject*)pc).c_str());
+    struct RawArray { char* Data; int32_t Num; int32_t Max; };
+    const RawArray& recs = UE_FIELD(RawArray, pd, es2off::UPlayerData::MissionSaveState);
+    int tasks = 0;
+    if (recs.Data && recs.Num > 0 && recs.Num < 100000) {
+        for (int i = 0; i < recs.Num; ++i) {
+            const char* r = recs.Data + (size_t)i * es2off::FTaskSaveGameData::__size;
+            FName id = UE_FIELDC(FName, r, es2off::FTaskSaveGameData::TaskID);
+            if (id.IsNone()) continue;
+            snap.msgs.push_back(Format("MT|%s|%d|%d|%d|%s|%s", id.ToString().c_str(),
+                                       (int)UE_FIELDC(uint8_t, r, es2off::FTaskSaveGameData::TaskState),
+                                       UE_FIELDC(int32_t, r, es2off::FTaskSaveGameData::Stage),
+                                       UE_FIELDC(int32_t, r, es2off::FTaskSaveGameData::Progress),
+                                       UE_FIELDC(FName, r, es2off::FTaskSaveGameData::LocationID).ToString().c_str(),
+                                       UE_FIELDC(FName, r, es2off::FTaskSaveGameData::StationID).ToString().c_str()));
+            ++tasks;
+        }
+    }
+    const TArray<FName>& done = UE_FIELD(TArray<FName>, pd, es2off::UPlayerData::CompletedMissions);
+    for (int i = 0; i < done.Num; ++i)
+        if (!done[i].IsNone()) snap.msgs.push_back("MC|" + done[i].ToString());
+    LOGF("[world] queued %d mission task(s) + %d completed mission(s) for joiner %s", tasks,
+         (int)snap.msgs.size() - tasks, GetName((UObject*)pc).c_str());
     if (!snap.msgs.empty()) g_joinQueue.push_back(std::move(snap));
 }
 
@@ -342,18 +366,36 @@ static void DrainJoinQueue() {
 // ---------------------------------------------------------------- dispatch
 bool OnServerOp(APlayerController*, const std::string&, const std::string&) { return false; }
 
+// TRK, DLG, XP and MR call into ES2 code that fires delegates the HUD's Blueprints are bound to (the
+// XP bar animation, the dialog widget, the tracker), and handlers run inside the net receive path where
+// no Blueprint may run. They are queued here and replayed on the tick, in arrival order. MT and MC are
+// plain writes into UPlayerData and stay inline.
+
 bool OnClientOp(const std::string& op, const std::string& body) {
     if (op == "MT")  return ApplyTask(body);
     if (op == "MC")  return ApplyMissionCompleted(body);
-    if (op == "TRK") return ApplyTrackedMission(body);
-    if (op == "DLG") return ApplyDialog(body);
-    if (op == "XP")  return ApplyXP(body);
-    if (op == "MR")  return ApplyRewards(body);
+    if (op == "TRK" || op == "DLG" || op == "XP" || op == "MR") {
+        if (g_deferred.size() < 256) g_deferred.emplace_back(op, body);
+        return true;
+    }
     return false;
+}
+
+static void DrainDeferred() {
+    if (g_deferred.empty()) return;
+    std::vector<std::pair<std::string, std::string>> due;
+    due.swap(g_deferred);
+    for (auto& [op, body] : due) {
+        if (op == "TRK")      ApplyTrackedMission(body);
+        else if (op == "DLG") ApplyDialog(body);
+        else if (op == "XP")  ApplyXP(body);
+        else if (op == "MR")  ApplyRewards(body);
+    }
 }
 
 void Tick(float dt, bool isHost) {
     if (isHost) { DrainJoinQueue(); return; }
+    DrainDeferred();
     if (!g_indicatorsDirty) return;
     // Refreshing walks every registered marker and does path-finding, so coalesce it.
     g_refreshAccum += dt;

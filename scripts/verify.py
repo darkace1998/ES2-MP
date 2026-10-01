@@ -98,7 +98,9 @@ def main():
         addr = None
         for line in acts.split('\n'):
             mm = re.match(r'([0-9A-F]{8,16})\s', line)
-            if mm and tid in con(HOST, f'props 0x{mm.group(1)} MissionTaskID'):
+            # The ID value exactly: a substring test matched S01_M01 against S01_M01_T2.
+            if mm and re.search(rf'MissionTaskID\s+\S+\s+=\s+{re.escape(tid)}\s*$',
+                                con(HOST, f'props 0x{mm.group(1)} MissionTaskID'), re.M):
                 addr = mm.group(1); break
         if not addr:
             check('mission progress reaches the client\'s own PlayerData', False, f'task actor for {tid} not found among the mission actors')
@@ -169,21 +171,20 @@ def main():
         focus = (blk.group(1), blk.group(2), blk.group(3))
         g = re.search(r'primary=\S*?\(guid (\d+)\)', blk.group(4))
         return focus, (g.group(1) if g else None)
-    hf, hg = aim_of(HOST)
-    cf, cg = aim_of(CLIENT)
-    # The host does NOT simply copy the reported point when it knows which actor the player is on: a
-    # client's copy of a moving NPC trails the host's by ~600 uu, so firing at the client's world point
-    # misses. It aims at its own copy of the target instead. So either the points match (aiming at empty
-    # space) or the retarget path is actively running.
-    def retargets():
-        m = re.search(r'retargeted=(\d+)', con(HOST, 'combat'))
-        return int(m.group(1)) if m else 0
-    r0 = retargets()
+    _, hg = aim_of(HOST)
+    _, cg = aim_of(CLIENT)
+    # The host's focus legitimately differs from the client's (it retargets onto its own copy of a
+    # moving NPC), and comparing the two from separate console calls is the cross-machine sampling the
+    # harness rules forbid anyway. So measure on ONE machine: comparing the host's focus with the client's from two console calls is
+    # exactly the cross-machine sampling the harness rules forbid. aimApplied counts the host stamping
+    # the client's reported aim onto its server-side weapons each tick, which is the path itself.
+    def aim_applied():
+        m = re.search(r'aimApplied=(\d+)', con(HOST, 'combat'))
+        return int(m.group(1)) if m else -1
+    r0 = aim_applied()
     time.sleep(2)
-    r1 = retargets()
-    check("client's aim reaches the host",
-          (bool(hf and cf) and hf == cf) or r1 > r0,
-          f'points {"match" if hf == cf else "differ"}, retargeted {r0}->{r1}')
+    r1 = aim_applied()
+    check("client's aim reaches the host", r0 >= 0 and r1 > r0, f'host aimApplied {r0}->{r1}')
     # Assert only when the client actually holds a lock — in the suite's start position there may be no
     # target in range, and there is nothing to propagate then. It still fails if the client has a lock
     # and the host does not, which is the regression worth catching.

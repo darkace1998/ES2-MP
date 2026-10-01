@@ -14,7 +14,6 @@ bool SendToServer(const std::string& msg);                                      
 void SendToClient(ue::APlayerController* pc, const std::string& msg);           // host -> one client (reliable)
 void SendToAllClients(const std::string& msg);
 void OnPostLogin(ue::APlayerController* pc);      // host: a client finished joining
-void OnLogout(ue::APlayerController* pc);         // host: a client left
 void OnSaveLoad();                                // either side: a save is being loaded outside a session (per-save caches go)
 // --- lobby roster (names for the main-menu lobby overview) ---
 std::string LocalPlayerName();

@@ -55,6 +55,12 @@ std::string RosterName(int id) {
     return it == g_remoteNames.end() ? std::string() : it->second;
 }
 static void ApplyRoster(const std::string& body);
+// A name travels inside ROSTER as "id=name|id=name": a Steam persona containing either separator would
+// corrupt every entry after it.
+static std::string RosterSafe(std::string n) {
+    for (char& c : n) if (c == '|' || c == '=') c = '/';
+    return n;
+}
 int RosterCount() {
     int n = players::Count();
     for (auto& [id, nm] : g_remoteNames) if (!players::ById(id)) ++n;
@@ -264,12 +270,7 @@ bool OnServerMessage(APlayerController* fromPC, const std::string& raw) {
         players::Player* pl = players::ByController(fromPC);
         if (!pl) pl = players::RegisterController(fromPC);
         if (pl) {
-            if (!body.empty()) {
-                pl->name = body;
-                // The name travels inside ROSTER as "id=name|id=name": a Steam persona containing the
-                // separators would corrupt every entry after it.
-                for (char& c : pl->name) if (c == '|' || c == '=') c = '/';
-            }
+            if (!body.empty()) pl->name = RosterSafe(body);
             LOGF("[coop] HELLO from %s -> id %d", pl->name.c_str(), pl->id);
             SendToClient(fromPC, Format("WELCOME|%d|%d", pl->id, players::Count()));
             BroadcastRoster();
@@ -348,6 +349,14 @@ static int  g_helloTries = 0;
 static UWorld* g_lastWorld = nullptr;
 static double g_helloAccum = 0;
 
+// The host's own slot. players.cpp labels a local slot "host" (it cannot see Steam), which also meant the
+// roster and the lobby overview never showed the host's real name -- label it here.
+static void RegisterLocalHost(APlayerController* pc) {
+    if (!pc) return;
+    if (players::Player* p = players::RegisterController(pc))
+        if (p->local) p->name = RosterSafe(LocalPlayerName());
+}
+
 static void OnRoleChanged(Role r) {
     LOGF("[coop] role -> %s (world %s)", RoleName(r), WorldName(GetWorld()).c_str());
     players::Reset();
@@ -359,10 +368,13 @@ static void OnRoleChanged(Role r) {
     if (r != Role::None) { ApplyNoPause(); travel::ApplyOriginShiftPolicy(true); }
     else travel::ApplyOriginShiftPolicy(false);   // give single-player its origin rebasing back
     combat::SetClientDamageBlock(r == Role::Client);
+    // The id is per session. Keeping a client's old one after it left put this player's own name in
+    // the wrong lobby slot, and on a rejoin opened every "LocalId() > 0" gate (the ghost query) before
+    // the host had even said WELCOME. A client has no id until WELCOME (-1); the host and single
+    // player are 0.
+    players::SetLocalId(r == Role::Client ? -1 : 0);
     if (r == Role::Host) {
-        players::SetLocalId(0);
-        APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
-        if (pc) players::RegisterController(pc);
+        RegisterLocalHost(GetFirstLocalPlayerController(GetWorld()));
         LOGF("[coop] relevancy sweep: %d pawns", RelevancySweep());
     }
 }
@@ -379,7 +391,8 @@ std::string LocalPlayerName() {
 void BroadcastRoster() {
     if (CurrentRole() != Role::Host) return;
     // The host's own entry is not in the registry under a name until now; label it from Steam.
-    if (players::Player* me = players::ById(0)) if (me->name.empty()) me->name = LocalPlayerName();
+    if (players::Player* me = players::ById(0))
+        if (me->local && (me->name.empty() || me->name == "host")) me->name = RosterSafe(LocalPlayerName());
     std::string msg = "ROSTER";
     for (auto* p : players::All()) msg += Format("|%d=%s", p->id, p->name.empty() ? "Player" : p->name.c_str());
     SendToAllClients(msg);
@@ -427,8 +440,7 @@ static void Tick(float dt) {
         g_helloSent = false; g_welcomed = false; g_helloAccum = 0; g_sawLocalPC = false; g_helloTries = 0;
         if (r == Role::Host) {
             players::SetLocalId(0);
-            APlayerController* pc = GetFirstLocalPlayerController(w);
-            if (pc) players::RegisterController(pc);
+            RegisterLocalHost(GetFirstLocalPlayerController(w));
         }
         if (r != Role::None) travel::ApplyOriginShiftPolicy(true);
         LOGF("[coop] world -> %s (role %s)", WorldName(w).c_str(), RoleName(r));
@@ -572,14 +584,16 @@ void OnInit() {
     console::RegisterTick("coop", Tick);
 }
 
-// Who is on the other end of a connection, independent of the slot it lands in: the remote address
-// without its port for IP play (a rejoin from the same machine keeps it), the SteamID for Steam. The
-// loadout stash is keyed on this so a NEW player reusing a freed slot never spawns in the previous
-// occupant's ship.
+// Who is on the other end of a connection, independent of the slot it lands in. The loadout stash is
+// keyed on this so a NEW player reusing a freed slot never spawns in the previous occupant's ship.
+// WITH the port: for IP play the bare address is shared by everyone behind one NAT (and by two local
+// instances), so a newcomer from the same address inherited the last occupant's ship. A same-machine
+// rejoin then no longer matches either, which costs nothing -- the rejoining client streams its ship
+// again on every connect. For Steam the "address" is the SteamID, stable across reconnects.
 static std::string ConnIdentity(UNetConnection* c) {
     if (!c || !IsValidObject((UObject*)c)) return {};
     FString addr;
-    VCall<void, FString*, bool>(c, vt::UNetConnection_LowLevelGetRemoteAddress, &addr, false);   // virtual (pure in the base)
+    VCall<void, FString*, bool>(c, vt::UNetConnection_LowLevelGetRemoteAddress, &addr, true);    // virtual (pure in the base)
     return addr.ToUtf8();
 }
 
@@ -600,10 +614,6 @@ void OnPostLogin(APlayerController* pc) {
     // and WELCOME is idempotent on the client, so arriving twice is harmless.
     SendToClient(pc, Format("WELCOME|%d|%d", pl->id, players::Count()));
     BroadcastRoster();
-}
-void OnLogout(APlayerController* pc) {
-    if (players::Player* pl = players::ByController(pc)) { combat::OnPlayerLeft(pl->id); respawn::OnPlayerLeft(pl->id); }
-    players::UnregisterController(pc);
 }
 void OnSaveLoad() {
     // A different save means different mission records; a snapshot built from the old one must not be

@@ -27,6 +27,7 @@ mkdir -p "$ROOT/run"
 export WINEDLLOVERRIDES="dwmapi=n,b"
 export ES2COOP_CONSOLE_PORT="$PORT"
 export ES2COOP_INSTANCE="$NAME"
+export ES2COOP_DEV=1   # enables the console's raw-memory / arbitrary-call commands (peek set call exec load delegate)
 export PROTON_LOG="${PROTON_LOG:-0}"
 # Separate Saved/ dir per instance would be ideal; UE5 -UserDir is not honored by shipping games reliably, so we share the prefix.
 LOG="$ROOT/run/$NAME.proton.log"

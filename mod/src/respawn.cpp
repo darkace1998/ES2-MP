@@ -114,18 +114,25 @@ static void H_Possess(void* controller, AActor* pawn) {
 // While a co-op session is live, the HOST leaving ends it for everyone -- so the host's exits are
 // blocked. A client returning to the menu only drops that client, which is its call to make (and the
 // only way it has to leave at all; solo docking already client-travels out of the session the same way).
+//
+// "Live" means somebody else is actually connected. Blocking on the Host role alone trapped a player who
+// had merely switched MULTIPLAYER on: with nobody joined they could neither return to the menu nor load
+// another save until they quit the game.
+static bool HostHasGuests() {
+    return coop::CurrentRole() == coop::Role::Host && players::Count() > 1;
+}
 static void H_ReturnToMainMenu(void* pc) {
-    if (g_blockSessionExits && coop::CurrentRole() == coop::Role::Host) {
+    if (g_blockSessionExits && HostHasGuests()) {
         ++g_blockedExits;
-        LOGF("[respawn] blocked ReturnToMainMenu during a co-op session (host)");
+        LOGF("[respawn] blocked ReturnToMainMenu during a co-op session (host, %d player(s) connected)", players::Count());
         return;
     }
     o_ReturnToMainMenu(pc);
 }
-// LoadGame stays blocked on both sides: on a client it would swap the UPlayerData the replicated pawn
-// and every mirrored record are built from, mid-session.
+// LoadGame stays blocked for a client: it would swap the UPlayerData the replicated pawn and every
+// mirrored record are built from, mid-session. For the host only while someone is connected.
 static void H_LoadGame(const UObject* wco, const void* saveName, int userIndex) {
-    if (g_blockSessionExits && coop::CurrentRole() != coop::Role::None) {
+    if (g_blockSessionExits && (coop::CurrentRole() == coop::Role::Client || HostHasGuests())) {
         ++g_blockedExits;
         LOGF("[respawn] blocked LoadGame during a co-op session (it would end it for everyone)");
         return;

@@ -269,7 +269,7 @@ OFFSETS = {
     'USteamNetDriver': ['bIsPassthrough'],
     'UShipMovementComponent': ['MaxSpeedBackward', 'MaxSpeedStrafe', 'MaxSpeedHover'],
     'FBuffableFloat': ['BaseValue', 'CurrentValue'],
-    'UPlayerData': ['Ships', 'ShipsSaveState', 'CurrentShip', 'CompletedMissions', 'TrackedMainMission', 'TrackedSideMission', 'TrackedJob', 'Credits', 'PlayerLevel', 'XP'],
+    'UPlayerData': ['Ships', 'ShipsSaveState', 'CurrentShip', 'CompletedMissions', 'MissionSaveState', 'TrackedMainMission', 'TrackedSideMission', 'TrackedJob', 'Credits', 'PlayerLevel', 'XP'],
     'FTaskSaveGameData': ['TaskID', 'TaskState', 'Stage', 'Progress', 'LocationID', 'StationID', 'TimeStamp', 'bIsMission'],
     'AMissionBase': ['MissionTaskID'],
     'AMissionTaskBase': ['MissionTaskID', 'LocationID', 'StationID', 'TaskState', 'bIsHidden', 'ProgressValue', 'StageValue', 'TimeStamp'],

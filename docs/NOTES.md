@@ -30,7 +30,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Dialog | mirrored from the in-game `UDialogManager` singleton only (menu chatter filtered) |
 | Loot | instanced: the host announces each drop, every client spawns its own local pickup and collects it into its own `UPlayerData`. Nobody can steal a partner's drop. |
 | XP / attribution | every "who is the player?" accessor funnels into `GetPlayerController(world, 0)`, which is always the host. Kills are now scoped to the causing player, that accessor is shimmed for the duration, and `AddXP` is redirected to the earning client. |
-| Death | game-over is 100% Blueprint and game-mode-side. The game-over pawn is never possessed (hard veto on `AController::Possess`), the player is respawned in their own ship with hull/shield restored, and `LoadGame`/`ReturnToMainMenu` are blocked while a session is live. |
+| Death | game-over is 100% Blueprint and game-mode-side. The game-over pawn is never possessed (hard veto on `AController::Possess`), the player is respawned in their own ship with hull/shield restored, and `LoadGame`/`ReturnToMainMenu` are blocked while a session is live (host: only while another player is connected; client: `LoadGame` always). |
 | Travel | `goto <LocationID>` runs ES2's real `ChangeLocation`; the host re-listens on the far side and clients auto-reconnect. World origin shifting forced off (it desynced all absolute coordinates). |
 | Steam P2P | `SteamNetDriver` verified live with `bIsPassthrough=0` (real P2P). The accept gate ES2 leaves shut (`GetNumSessions()<=0`) is forced open while hosting. `steam` self-checks the whole path and prints the join address. |
 | Capacity | `maxplayers` (GameSession default 16; ES2 has no cap of its own) |
@@ -622,8 +622,8 @@ controller held its slot for seconds after it left — long enough that the rejo
 slot (observed: player 1 came back as player 2), and enough dock cycles would walk off the end of the
 4-slot registry. `IsGarbage` is the right test for a departed remote player; `players prune 0/1` toggles it.
 
-Also noted while looking: `coop::OnLogout` is declared, defined and **never called** — nothing hooks
-`Logout`. `AGameModeBase::Logout` exists in the PDB but `AESGameModeBase`'s vtable dump does not settle
+Also noted while looking: `coop::OnLogout` was declared, defined and **never called** — nothing hooks
+`Logout` (it has since been removed; departures are caught only by `players::Refresh` pruning). `AGameModeBase::Logout` exists in the PDB but `AESGameModeBase`'s vtable dump does not settle
 whether ES2 overrides it, so it was left alone rather than hooked on a guess.
 
 ## The host was leaking half a million UObjects per join (2026-08-23)

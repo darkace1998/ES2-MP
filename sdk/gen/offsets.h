@@ -463,6 +463,7 @@ namespace es2off {
     constexpr uint32_t ShipsSaveState = 0x478; // TArray<FShipDataState,TSizedDefaultAllocator<32> > (size 16) from UPlayerData
     constexpr uint32_t CurrentShip = 0x119C; // int (size 4) from UPlayerData
     constexpr uint32_t CompletedMissions = 0x1438; // TArray<FName,TSizedDefaultAllocator<32> > (size 16) from UPlayerData
+    constexpr uint32_t MissionSaveState = 0x3F8; // TArray<FTaskSaveGameData,TSizedDefaultAllocator<32> > (size 16) from UPlayerData
     constexpr uint32_t TrackedMainMission = 0x160C; // FName (size 8) from UPlayerData
     constexpr uint32_t TrackedSideMission = 0x1614; // FName (size 8) from UPlayerData
     constexpr uint32_t TrackedJob = 0x161C; // FName (size 8) from UPlayerData

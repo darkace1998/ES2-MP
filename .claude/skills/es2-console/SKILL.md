@@ -19,6 +19,8 @@ Ports: host 27100, client 27101 (or the name from `run/<name>.port`).
 - `set <obj> <prop> <value>` — set a scalar/enum/name/vector property.
 - `call <obj> <Function> [args...]` — ProcessEvent a UFunction (object args by 0xADDR or keyword; e.g. `call UserFunctionsLib LoadGame world <SaveName> 0`).
 - `exec <UE console command>` — via UKismetSystemLibrary::ExecuteConsoleCommand (e.g. `exec stat fps`, `exec open 127.0.0.1:7777`).
+- `peek set call exec load delegate` are dev-only: they answer "disabled" unless the instance was started with
+  `ES2COOP_DEV=1` (`scripts/launch.sh` exports it; a plain Steam launch does not).
 - `tp <x> <y> <z>` | `tp host` — teleport the local pawn (client `tp host` jumps next to a player ship).
 - `find <substr>` , `load <path>` , `hooks` , `ping`.
 
