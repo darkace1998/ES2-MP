@@ -19,6 +19,8 @@
 #include <cstdlib>
 #include <string>
 #include <cstdio>
+#include <mutex>
+#include <cstring>
 
 using namespace ue;
 using es2coop::Format;
@@ -148,6 +150,39 @@ static uint64_t LocalSteamIdViaOSS() {
     return UE_FIELD(uint64_t, out[0], es2off::FUniqueNetIdSteam::UniqueNetId);
 }
 
+// ---------------------------------------------------------------- "Join Game" while running
+// Steam delivers a join that targets a RUNNING game as GameRichPresenceJoinRequested_t, carrying the
+// connect string we published as rich presence (see SetConnectPresence). UE's Steam subsystem receives it
+// in FOnlineAsyncTaskManagerSteam::OnInviteAccepted -- (this, callback*), the string at +8, verified at
+// 0x52B4C7B -- and ES2 does nothing with the result. That handler runs from SteamAPI_RunCallbacks on the
+// online thread, so it only records the string; menu.cpp picks it up on the game thread.
+using Fn_OnInviteAccepted = void (*)(void* self, const void* callback);
+static Fn_OnInviteAccepted o_OnInviteAccepted = nullptr;
+static std::mutex g_joinMutex;
+static std::string g_joinRequest;
+static uint64_t g_joinRequests = 0;
+
+static void RecordJoinRequest(const std::string& connect) {
+    std::lock_guard<std::mutex> lk(g_joinMutex);
+    g_joinRequest = connect;
+    ++g_joinRequests;
+}
+static void H_OnInviteAccepted(void* self, const void* callback) {
+    if (callback) {
+        char buf[257] = {0};
+        memcpy(buf, (const char*)callback + 8, 256);              // m_rgchConnect, NUL-terminated by Steam
+        LOGF("[steam] join request while running: '%s'", buf);
+        RecordJoinRequest(buf);
+    }
+    o_OnInviteAccepted(self, callback);
+}
+std::string TakeJoinRequest() {
+    std::lock_guard<std::mutex> lk(g_joinMutex);
+    std::string r;
+    r.swap(g_joinRequest);
+    return r;
+}
+
 void SetHosting(bool on) {
     if (g_hosting == on) return;
     g_hosting = on;
@@ -156,6 +191,14 @@ void SetHosting(bool on) {
 
 static void CmdSteam(const console::Args& a, std::string& out) {
     if (a.size() > 2 && a[1] == "host") SetHosting(a[2] == "1");
+    // joinrequest <connect string>: behave exactly as if Steam had delivered a friend's "Join Game"
+    // (test aid -- a real one needs a second Steam account).
+    if (a.size() > 2 && a[1] == "joinrequest") {
+        std::string s; for (size_t i = 2; i < a.size(); ++i) s += (i > 2 ? " " : "") + a[i];
+        RecordJoinRequest(s);
+        out += "join request queued: '" + s + "'\n";
+        return;
+    }
 
     void* sub = SteamSubsystem();
     void* sock = SteamSockets();
@@ -184,15 +227,18 @@ static void CmdSteam(const console::Args& a, std::string& out) {
     }
     out += Format("5. P2P accept gate                 : hosting=%d, forced-open %llu time(s)\n",
                   (int)g_hosting, (unsigned long long)g_gateOpened);
+    out += Format("6. join requests while running     : %llu\n", (unsigned long long)g_joinRequests);
     out += "\nTo host over Steam:  netdriver steam ; steam host 1 ; listen 7777\n";
     out += "A partner then runs: connect steam.<your SteamID64>:7777   (you must be Steam friends)\n";
 }
 
 void Register() {
-    console::Register("steam", "steam [host 0/1] - Steam P2P transport self-check and accept gate", CmdSteam);
+    console::Register("steam", "steam [host 0/1|joinrequest <connect>] - Steam P2P transport self-check and accept gate", CmdSteam);
 }
 void OnInit() {
     hooks::Install("FOnlineSessionSteam::GetNumSessions", es2rva::FOnlineSessionSteam_GetNumSessions,
                    (void*)&H_GetNumSessions, (void**)&o_GetNumSessions);
+    hooks::Install("FOnlineAsyncTaskManagerSteam::OnInviteAccepted", es2rva::FOnlineAsyncTaskManagerSteam_OnInviteAccepted,
+                   (void*)&H_OnInviteAccepted, (void**)&o_OnInviteAccepted);
 }
 }

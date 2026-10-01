@@ -107,6 +107,11 @@ Continue button) by the time the join happens.
 If your friend has not started their game yet, that is fine: the join retries for about three minutes,
 so it does not matter who is ready first.
 
+Already playing? Click **Join Game** on your friend's entry in the Steam friends list (or accept their
+invite) and the running game connects — from inside a loaded game straight away, from the main menu as
+soon as you start or load a game. A join request is ignored while you are already in a session; leave it
+first.
+
 Two things worth knowing:
 
 - **Do not press a key past the title screen while waiting.** Joining from the main menu crashes the
@@ -117,8 +122,15 @@ Two things worth knowing:
 
 ### LAN / direct IP (no Steam)
 
-Every player still needs the mod. The host toggles MULTIPLAYER on and loads a game as above. Joining
-players load their save, then connect through the mod's console:
+Every player still needs the mod. The host toggles MULTIPLAYER on and loads a game as above (the plain
+toggle hosts over LAN/IP; only the invite slots switch to Steam).
+
+Joining players need no address: while MULTIPLAYER is off, the top-right of the main menu lists every
+co-op game on your network as **JOIN <name> (players/4)** rows. Pick one, then start or load your game
+(the main menu itself cannot join — see above) and it connects. Games appear a couple of seconds after
+the host is up; discovery uses UDP port 27200, so allow it through a firewall if no rows show up.
+
+The console still works for a direct address, e.g. a host outside your network:
 
 ```
 python3 scripts/console.py 27100 "connect <host-ip>:7777"
@@ -139,10 +151,9 @@ Delete `dwmapi.dll` (and `dwmapi.pdb`, if present) from `ES2/Binaries/Win64/`, a
 - **Up to 4 players.** Two is the tested configuration.
 - **Save handling.** Each player keeps their own ship, loadout and progression from their own save.
   World and mission progress follows the host.
-- **Joining works when your game is launched by the invite.** Clicking Join while your game is already
-  running is not wired up yet, and an invite cannot be accepted from the main menu either — travelling
-  to a host from that screen crashes the game (ES2's own bug), so the mod waits until you start or load
-  a game instead.
+- **No joining from the main menu itself.** Travelling to a host from that screen crashes the game (ES2's
+  own bug), so an invite, a Steam "Join Game" or a LAN pick made there waits until you start or load a
+  game, then connects.
 - **Aim is not perfectly synced.** Other players' weapon fire is mirrored as trigger state, so it reads
   as plausible rather than frame-exact.
 - The mod is pinned to one game build and will disable itself after a game update until rebuilt.

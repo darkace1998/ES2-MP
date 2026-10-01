@@ -22,4 +22,7 @@ bool OpenInviteOverlay(const std::string& connectString);
 // in a friend's list. Pass an empty string to clear it.
 void SetConnectPresence(const std::string& connectString);
 std::string ConnectString();             // "steam.<id>:7777" while hosting, else ""
+// A friend's "Join Game" clicked while this game was already running (Steam does not relaunch us, so
+// there is no +connect on the command line). Returns the connect string once, then "". Game thread.
+std::string TakeJoinRequest();
 }

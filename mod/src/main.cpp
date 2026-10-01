@@ -19,6 +19,7 @@ namespace menu { void Register(); void OnInit(); }
 #include "respawn.h"
 #include "attribution.h"
 #include "steamp2p.h"
+#include "lan.h"
 
 namespace {
 HMODULE g_self = nullptr;
@@ -64,6 +65,7 @@ DWORD WINAPI InitThread(LPVOID) {
     respawn::Register();
     attribution::Register();
     steamp2p::Register();
+    lan::Register();
 
     // console port: 27100 (scanning upwards for a free one) unless ES2COOP_CONSOLE_PORT pins it — then
     // it is exactly that port, so the harness and the mod can never disagree about which instance is which.
@@ -88,6 +90,7 @@ DWORD WINAPI InitThread(LPVOID) {
     respawn::OnInit();
     attribution::OnInit();
     steamp2p::OnInit();
+    lan::OnInit();
     g_initialized = true;
     LOGF("init complete");
     return 0;

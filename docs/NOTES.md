@@ -1125,3 +1125,27 @@ and the boost stays on the attribute forever (the client above: 59500 for the wh
 is hooked: a player ship leaving play while still in cruise ends cruise first
 (`shipdata stash` -> `cruiseEndedAtEndPlay`). Verified: the same mid-arrival connect now lands both
 players on 4500, and `verify.py` passes on both saves (S01L01 29/29, S01L02 with `--travel` 31/31).
+
+## Joining from inside the game: Steam "Join Game" + LAN rows (2026-10-01)
+
+**Steam, game already running.** Steam does not relaunch a running game, so there is no `+connect` on
+the command line; the connect string arrives as `GameRichPresenceJoinRequested_t` (264 bytes, string at
++8), which UE's Steam subsystem receives in `FOnlineAsyncTaskManagerSteam::OnInviteAccepted`
+(0x52B4C18, `(this, callback*)`) and ES2 then ignores. `steamp2p` hooks it, records the string (it runs
+on the online thread, from `SteamAPI_RunCallbacks`) and `menu` takes it on the game thread into the same
+pending-join path the invite launch uses: immediately from a loaded map, deferred from the main menu,
+ignored with a log line while already in a session. `steam joinrequest <connect>` injects one for tests —
+a real one still needs a second Steam account.
+
+**LAN.** `lan.cpp`: an IP listen server broadcasts `ES2COOP1|nonce|port|players|max|world|name` on UDP
+27200 every 2 s (to 255.255.255.255 and to 127.0.0.1, since a same-machine instance does not reliably get
+the broadcast); every instance collects them (SO_REUSEADDR, so two local instances share the port), keyed
+by nonce, 7 s expiry. With MULTIPLAYER off, menu.cpp's four lobby rows list them as `JOIN <name> (n/4)`
+and a pick arms the join. `lan` shows what was heard; `menu slot <i>` simulates a row click. Verified:
+client at the main menu showed `JOIN  Host (1/4)` (screenshot), a pick + load joined on attempt 1, and
+`verify.py` 31/31 on that session; `verify.py` now also checks the client hears the host's beacon.
+
+**Test-method trap, not a bug:** `exec open Map_MainMenu` followed by a console `LoadGame` crashes ES2 in
+`UUiLib::ClearWidgetStacks -> WidgetStacks::DestroyAllWidgets` (null read) — reproduced with the menu
+injection off (`menu on 0`), so it is ES2's widget stack state on a main menu reached that way. Players
+load through the menu's own LOAD screen and the harness loads from EntryMap; neither hits it.

@@ -439,6 +439,14 @@ def main():
     else:
         print('INFO  ship speed: could not read the movement component — not exercised')
 
+    # LAN discovery: the host (an IP listen server) beacons, and every instance lists what it hears --
+    # that is what puts "JOIN <host>" rows in a LAN player's main menu instead of a typed address.
+    lan_ok = False
+    for _ in range(5):
+        if re.search(r':7777\s+.*\d/\d\s+in ', con(CLIENT, 'lan')): lan_ok = True; break
+        time.sleep(1)
+    check('client hears the host\'s LAN beacon', lan_ok, con(CLIENT, 'lan').strip().split('\n')[-1][:70])
+
     mp = con(HOST, 'maxplayers')
     m = re.search(r'MaxPlayers=(\d+)', mp)
     check('host capacity >= 4 players', bool(m and int(m.group(1)) >= 4), mp.strip())

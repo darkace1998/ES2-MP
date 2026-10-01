@@ -145,6 +145,7 @@ namespace es2rva {
   constexpr uint32_t UShipMovementComponent_SetStrafeHoverBackwardFromForwardSpeed = 0x18C6B74; // protected: void __cdecl UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed(void)
   constexpr uint32_t APawn_EndPlay = 0x195B9E4; // public: virtual void __cdecl APawn::EndPlay(enum EEndPlayReason::Type)
   constexpr uint32_t UJumpDriveComponent_SetCruiseMode = 0x1425D60; // public: void __cdecl UJumpDriveComponent::SetCruiseMode(bool)
+  constexpr uint32_t FOnlineAsyncTaskManagerSteam_OnInviteAccepted = 0x52B4C18; // private: void __cdecl FOnlineAsyncTaskManagerSteam::OnInviteAccepted(struct GameRichPresenceJoinRequested_t *)
   constexpr uint32_t FItemState_StaticStruct = 0x5BF898C; // public: static class UScriptStruct * __cdecl FItemState::StaticStruct(void)
   constexpr uint32_t UItem_GetItemState = 0x5E9B940; // public: struct FItemState __cdecl UItem::GetItemState(void)
   constexpr uint32_t UItem_CreateItemFromState = 0x5E98820; // public: static class UItem * __cdecl UItem::CreateItemFromState(struct FItemState const &)

@@ -79,7 +79,7 @@ python3 tools/dump_stackscan.py <crashdir>/UEMinidump.dmp    # real stack when c
 Each module registers a status command printing its counters/switches — `coop players net combat loot
 respawn attribution menu hooks` by name, plus `shipdata` (loadout), `travelinfo` (travel — the `travel`
 command is net.cpp's ServerTravel), `guard`/`spawnlog`/`uiwatch` (authority), `world`/`missions` (world_state),
-`steam` (steamp2p). The tests assert on those counters. Log lines carry a bracket tag that is not always
+`steam` (steamp2p), `lan` (LAN discovery). The tests assert on those counters. Log lines carry a bracket tag that is not always
 the module name (`[coop] [net] [loadout] [travel] [world] [dmg] [steam] [menu] …`).
 
 ### Symbols and SDK headers (skills: es2-symbols, es2-sdkgen)
@@ -140,8 +140,9 @@ Opaque `UObject`-family structs, accessed only through offsets. Patterns used ev
 ### Module contract
 Core: `ue, hooks, log, console, coop, players, net` (`net` owns listen/connect, the net-driver fixes,
 the RPC hooks the message channel rides on, and the remote-pawn spawn wrapper). Feature modules
-(`loadout, travel, authority, combat, world_state, loot, attribution, respawn, steamp2p, menu`) depend on
-the core and — with one exception, `menu → steamp2p` for invites/presence — not on each other. The core
+(`loadout, travel, authority, combat, world_state, loot, attribution, respawn, steamp2p, lan, menu`) depend on
+the core and — with two exceptions, `menu → steamp2p` (invites/presence/join requests) and `menu → lan`
+(LAN game rows) — not on each other. The core
 calls into them at fixed points:
 - `main.cpp`: the `Register()` / `OnInit()` lists.
 - `coop.cpp` tick (`RegisterTick("coop")`): host branch and client branch call each module's

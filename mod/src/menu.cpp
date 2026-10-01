@@ -11,6 +11,7 @@
 #include "menu.h"
 #include "coop.h"
 #include "steamp2p.h"
+#include "lan.h"
 #include "players.h"
 #include "console.h"
 #include "log.h"
@@ -158,7 +159,9 @@ static std::string LobbyLine() {
     // Just the state — who is in the lobby is what the overview on the right is for. An invitee gets a
     // state of its own: "ON" reads as "I am hosting", which is the opposite of what is about to happen,
     // and without it an accepted invite looked like nothing had happened at all.
-    if (!g_pendingJoin.empty()) return "MULTIPLAYER:  JOINING A FRIEND";
+    // The entry is only on screen in the main menu, and a join cannot start from there (ES2 crashes
+    // travelling out of Map_MainMenu) -- so say what has to happen next.
+    if (!g_pendingJoin.empty()) return "MULTIPLAYER:  JOINING (LOAD ANY GAME)";
     return LobbyVisible() ? "MULTIPLAYER:  ON" : "MULTIPLAYER:  OFF";
 }
 
@@ -356,8 +359,15 @@ static void CheckInviteCommandLine() {
     LOGF("[menu] launched from a Steam invite -> will join '%s' once a game is loaded", addr.c_str());
 }
 
+// With multiplayer off, the same four rows list the LAN games lan.cpp has heard, so a LAN join needs no
+// typed address. An empty label hides the row.
 static std::string SlotLabel(int i) {
-    if (!LobbyVisible()) return {};
+    if (!LobbyVisible()) {
+        auto hosts = lan::Hosts();
+        if (i >= (int)hosts.size()) return {};
+        const lan::Host& h = hosts[i];
+        return Format("JOIN  %s  (%d/%d)", h.name.c_str(), h.players, h.maxPlayers);
+    }
     std::string name = coop::RosterName(i);
     if (name.empty() && i == players::LocalId()) name = coop::LocalPlayerName();
     if (!name.empty()) return Format("%d.  %s", i + 1, name.c_str());
@@ -426,20 +436,34 @@ static bool MenuIsOnFrontPage() {
 }
 
 static void UpdateLobbySlots() {
-    const bool vis = LobbyVisible() && MenuIsOnFrontPage();
+    const bool front = MenuIsOnFrontPage();
     for (int i = 0; i < players::kMaxPlayers; ++i) {
         UObject* w = g_slots[i];
         if (!w || !IsValidObject(w)) continue;
-        SetSlotVisible(w, vis);
-        if (!vis) continue;
-        std::string label = SlotLabel(i);
+        std::string label = front ? SlotLabel(i) : std::string();
+        SetSlotVisible(w, !label.empty());
+        if (label.empty()) continue;
         if (label == g_slotText[i]) continue;
         g_slotText[i] = label;
         SetButtonText(w, label);
     }
 }
 
+static void ArmJoin(const std::string& addr, const char* why) {
+    g_pendingJoin = addr;
+    g_armHost = false;                // joining and hosting are exclusive
+    g_joinAttempts = 0;
+    g_nextJoinAttempt = 0;
+    g_lastStatus.clear();             // redraw the entry as "JOINING"
+    LOGF("[menu] %s -> will join '%s'", why, addr.c_str());
+}
+
 static void OnSlotClicked(int i) {
+    if (!LobbyVisible()) {                               // a LAN game row
+        auto hosts = lan::Hosts();
+        if (i < (int)hosts.size()) ArmJoin(hosts[i].addr, Format("LAN game '%s' picked", hosts[i].name.c_str()).c_str());
+        return;
+    }
     if (!coop::RosterName(i).empty()) return;           // an occupied slot is just a readout
     // An invitee is about to JOIN someone else's session: arming hosting here too made the next map
     // run `connect` and `listen` back to back, and advertised this machine's own address to friends.
@@ -544,6 +568,24 @@ void Tick(float dt) {
         steamp2p::SetHosting(false);
         g_useSteamTransport = false;      // the next arm chooses its transport afresh (a slot click sets it again)
         LOGF("[menu] session over — presence cleared, Steam accept gate closed");
+    }
+    // A friend's "Join Game" clicked while we were already running arrives through Steam, not the command
+    // line. Same address forms as an invite launch; it is then handled by the very same join logic below.
+    {
+        const std::string req = steamp2p::TakeJoinRequest();
+        if (!req.empty()) {
+            std::string addr;
+            const std::vector<std::string> toks = TokenizeCmdline(req);
+            for (size_t i = 0; i < toks.size(); ++i) {
+                if (toks[i] == "+connect" && i + 1 < toks.size()) { addr = toks[i + 1]; break; }
+                if (LooksLikeConnectAddr(toks[i])) { addr = toks[i]; break; }
+            }
+            if (addr.empty()) LOGF("[menu] Steam join request '%s' carries no address — ignored", req.c_str());
+            else if (role != coop::Role::None)
+                LOGF("[menu] Steam join request for %s ignored: already in a session as %s — leave it first",
+                     addr.c_str(), role == coop::Role::Host ? "host" : "client");
+            else ArmJoin(addr, "Steam 'Join Game' while running");
+        }
     }
     // The "PRESS ANY KEY" splash. A friend whose game was launched by an invite is sitting right here,
     // so this is where the join belongs: no keypress, no save to load, no menu to navigate.
@@ -651,18 +693,21 @@ static void CmdMenu(const console::Args& a, std::string& out) {
     if (a.size() > 1 && a[1] == "click") { OnMultiplayerClicked(); out += "simulated click\n"; return; }
     if (a.size() > 1 && a[1] == "trace") { g_trace = a.size() > 2 ? a[2] == "1" : true; out += Format("trace %d\n", (int)g_trace); return; }
     if (a.size() > 1 && a[1] == "arm") { g_armHost = true; out += "host armed for next map\n"; return; }
+    if (a.size() > 2 && a[1] == "slot") { OnSlotClicked(atoi(a[2].c_str())); out += "simulated slot click; pendingJoin=" + (g_pendingJoin.empty() ? std::string("-") : g_pendingJoin) + "\n"; return; }
     out += Format("world=%s menu=%p button=%p status=%p clicks=%llu status='%s'\n",
                   WorldName(GetWorld()).c_str(), (void*)g_menu, (void*)g_button, (void*)g_statusButton,
                   (unsigned long long)g_clicks, LobbyLine().c_str());
     // frontPage is what gates the lobby overview: the slots sit on the menu's root canvas above every
     // sub-page, so they have to disappear while one is open.
-    out += Format("lobbyVisible=%d frontPage=%d (slots shown=%d) pendingJoin=%s steamTransport=%d\n",
-                  (int)LobbyVisible(), (int)MenuIsOnFrontPage(), (int)(LobbyVisible() && MenuIsOnFrontPage()),
+    int shown = 0;
+    if (MenuIsOnFrontPage()) for (int i = 0; i < players::kMaxPlayers; ++i) if (!SlotLabel(i).empty()) ++shown;
+    out += Format("lobbyVisible=%d frontPage=%d (rows shown=%d, LAN games heard=%d) pendingJoin=%s steamTransport=%d\n",
+                  (int)LobbyVisible(), (int)MenuIsOnFrontPage(), shown, (int)lan::Hosts().size(),
                   g_pendingJoin.empty() ? "-" : g_pendingJoin.c_str(), (int)g_useSteamTransport);
 }
 
 void Register() {
-    console::Register("menu", "menu [rebuild|click|on 0/1] - main-menu multiplayer entry", CmdMenu);
+    console::Register("menu", "menu [rebuild|click|slot <i>|on 0/1] - main-menu multiplayer entry", CmdMenu);
 }
 
 void OnInit() {

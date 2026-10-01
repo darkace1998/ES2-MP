@@ -163,6 +163,7 @@ RVAS = {
     'UShipMovementComponent_SetStrafeHoverBackwardFromForwardSpeed': 'protected: void __cdecl UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed(void)',
     'APawn_EndPlay': 'public: virtual void __cdecl APawn::EndPlay(enum EEndPlayReason::Type)',
     'UJumpDriveComponent_SetCruiseMode': 'public: void __cdecl UJumpDriveComponent::SetCruiseMode(bool)',
+    'FOnlineAsyncTaskManagerSteam_OnInviteAccepted': 'private: void __cdecl FOnlineAsyncTaskManagerSteam::OnInviteAccepted(struct GameRichPresenceJoinRequested_t *)',
     'FItemState_StaticStruct': 'public: static class UScriptStruct * __cdecl FItemState::StaticStruct(void)',
     'UItem_GetItemState': 'public: struct FItemState __cdecl UItem::GetItemState(void)',
     'UItem_CreateItemFromState': 'public: static class UItem * __cdecl UItem::CreateItemFromState(struct FItemState const &)',
