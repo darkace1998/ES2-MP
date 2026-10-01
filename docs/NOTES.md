@@ -1165,3 +1165,31 @@ Verified with mismatched saves (host `ES2__AUTO_2026.08.24-22.40.36`, client the
 `ES2__AUTO_2026.08.20-12.44.41` from `run/backup`): the client lacked 5 records, requested 5, added 5,
 0 failed, and `world record <id>` (exported text, size + FNV-1a) is identical on both machines for all
 five. `verify.py` 32/32 on that session, 34/34 (`--travel`) on a same-save session.
+
+## Cutscenes play for clients too (2026-10-01)
+
+Observed live with `S01L04_Cutscene_M007_004` (save `ES2__AUTO_2026.10.01-23.17.34`, pinned in
+`run/backup`), driven by hand on the host with `call <CutsceneSubSystem> LoadCutscene <name>` and
+`call <its CutsceneLevelScriptActor> PlayCutscene`:
+
+- **Loading needs nothing from us.** The host's `LoadCutscene` streams the cutscene level in and UE's
+  level-streaming replication brings it — level script actor, sequence, helper proxies — to the client.
+- **Playing did not reach the client.** `PlayCutscene` is Blueprint-only (no native body); it calls
+  `UCutsceneSubSystem::NotifyPlayCutscene` with the level's *package path* and its 3 helper proxies
+  (`BP_CutsceneHelper_ESPawnProxy_C`, part of the cutscene level, so present on both machines). The
+  client's copy of the sequence sat `Stopped` while the host's played. Calling `PlayCutscene` on the
+  client's own copy plays it there, dialog subtitles included.
+- **The end is not a reliable call either.** `GoToEndAndStop` on the host's player (what a finish or skip
+  amounts to) did not call `NotifyCutsceneFinished`, and calling the level script's
+  `NotifyCutsceneFinished` does not stop a sequence.
+
+So: the host forwards the start from the `NotifyPlayCutscene` hook (`CSP|<package path>`, path form only,
+deduped), then watches its own sequence player and sends `CSF|<path>` when it stops playing. The client,
+on the tick, finds its copy of that level's script actor (retrying 10 s while the level streams in) and
+calls `PlayCutscene`; on `CSF`, a copy still playing is ended with the player's `GoToEndAndStop`, so its
+own end-of-sequence events run. `cutscene` shows forwarded / mirrored / ended / failed.
+
+Verified: host start -> client `Playing` (screenshot: letterboxed cutscene on the client); host skip ->
+client `Stopped`, HUD back (screenshot); `verify.py` 31/31 on that session. Not yet seen: a cutscene
+started by a real mission (its proxies may then include the player's own pawn — those would be the host's
+pointers, which the client never receives; the client plays with the level's helper proxies).

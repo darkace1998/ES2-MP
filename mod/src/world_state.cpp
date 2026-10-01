@@ -163,6 +163,10 @@ static bool ReceiveRecordChunk(const std::string& body) {
 }
 
 static bool ApplyTask(const std::string& body);
+static bool ApplyCutscene(const std::string& body, bool play);   // cutscenes section, below
+static void DrainCutscenes();
+static void WatchHostCutscene();
+static void ResetCutscenes();
 
 // Client, on the tick: build the record and append it to our own save state.
 static bool AddRecord(const std::string& id, const std::string& text) {
@@ -209,6 +213,7 @@ static void DrainRecords() {
 void ResetSession() {
     g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false;
     g_requested.clear(); g_latestMT.clear(); g_recordParts.clear(); g_recordsDue.clear();
+    ResetCutscenes();
 }
 
 // ---------------------------------------------------------------- mission mirroring
@@ -505,6 +510,8 @@ bool OnClientOp(const std::string& op, const std::string& body) {
     if (op == "MT")  return ApplyTask(body);
     if (op == "MC")  return ApplyMissionCompleted(body);
     if (op == "MREC") return ReceiveRecordChunk(body);
+    if (op == "CSP") return ApplyCutscene(body, true);
+    if (op == "CSF") return ApplyCutscene(body, false);
     if (op == "TRK" || op == "DLG" || op == "XP" || op == "MR") {
         if (g_deferred.size() < 256) g_deferred.emplace_back(op, body);
         return true;
@@ -526,9 +533,10 @@ static void DrainDeferred() {
 
 void Tick(float dt, bool isHost) {
     g_wsNow += dt;
-    if (isHost) { DrainJoinQueue(); return; }
+    if (isHost) { DrainJoinQueue(); WatchHostCutscene(); return; }
     DrainDeferred();
     DrainRecords();
+    DrainCutscenes();
     if (!g_indicatorsDirty) return;
     // Refreshing walks every registered marker and does path-finding, so coalesce it.
     g_refreshAccum += dt;
@@ -639,9 +647,17 @@ static void CmdMissions(const console::Args& a, std::string& out) {
 // actors into the scene by role name. The KEYS are FNames both machines share; the VALUES are pointers
 // that mean nothing on the other machine, so a client has to rebuild the map against its own actors.
 //
-// This is instrumentation FIRST, on purpose. Nothing is forwarded yet: campaign cutscenes are rare and
-// none has been observed live, so guessing at the proxy contents would be inventing a design. These
-// hooks record what a real cutscene actually passes, and `cutscene` prints it.
+// What was observed live (S01L04_Cutscene_M007_004, driven by hand on the host):
+//   * LoadCutscene on the host streams the cutscene level in, and UE's level-streaming replication brings
+//     the same level -- and its ACutsceneLevelScriptActor -- into the client. Nothing to forward there.
+//   * Playback starts in the level script's PlayCutscene (a Blueprint function, no native body), which
+//     calls UCutsceneSubSystem::NotifyPlayCutscene with the level's PACKAGE PATH
+//     (/Game/Video/Cutscene/...) and its helper proxies (BP_CutsceneHelper_ESPawnProxy_C, 3 here). On the
+//     client nothing calls it: the sequence sat Stopped while the host's played.
+//   * Calling PlayCutscene on the client's own copy plays it there, dialog included.
+// So the host forwards the start (CSP|<package path>) and the client plays its own copy on the tick; a
+// host-side finish/skip (CSF|<name>) ends the client's copy if it is still running. The proxies are the
+// cutscene level's own helper actors, present on both machines -- no actor pointer crosses the wire.
 static uint64_t g_csLoad = 0, g_csPlay = 0, g_csFinish = 0;
 struct CutsceneSighting { std::string what; std::string name; int proxies = -1; };
 static std::vector<CutsceneSighting> g_csSeen;
@@ -674,19 +690,122 @@ static void H_LoadCutscene(UObject* self, FName name, void* proxies, UObject* pa
     ++g_csLoad; NoteCutscene("load", name, proxies);
     o_LoadCutscene(self, name, proxies, params, readyCb, finishedCb);
 }
+// The level script actor of a cutscene, by either name form ES2 uses: the short level name
+// ("S01L04_Cutscene_M007_004") or the package path ("/Game/Video/Cutscene/M007/M007_004/S01L04_...").
+static UObject* FindCutsceneScript(const std::string& name) {
+    const std::string shortName = name.substr(name.rfind('/') == std::string::npos ? 0 : name.rfind('/') + 1);
+    UClass* c = FindClass("CutsceneLevelScriptActor");
+    if (!c || shortName.empty()) return nullptr;
+    const std::string needle = "/" + shortName + "." + shortName + ":";
+    for (UObject* o : FindObjectsOfClass(c))
+        if (!IsGarbage(o) && GetPathName(o).find(needle) != std::string::npos) return o;
+    return nullptr;
+}
+// The running sequence player of that cutscene's level here, or null when nothing in it is playing.
+static UObject* PlayingCutscenePlayer(UObject* script) {
+    UClass* c = FindClass("LevelSequencePlayer");
+    if (!script || !c) return nullptr;
+    const std::string path = GetPathName(script);
+    const std::string level = path.substr(0, path.find(":PersistentLevel") + 16);   // "...:PersistentLevel"
+    for (UObject* p : FindObjectsOfClass(c)) {
+        if (IsGarbage(p) || GetPathName(p).rfind(level, 0) != 0) continue;
+        for (auto& pr : GetProperties((UStruct*)GetClass(p), true))
+            if (pr.Name == "Status" && PropValueToString(p, pr).rfind("Playing", 0) == 0) return p;
+    }
+    return nullptr;
+}
+static bool CutsceneIsPlaying(UObject* script) { return PlayingCutscenePlayer(script) != nullptr; }
+
+static uint64_t g_csForwarded = 0, g_csMirrored = 0, g_csMirrorFailed = 0, g_csEnded = 0;
+static std::string g_csLastSent; static double g_csLastSentAt = -100;
+struct PendingCutscene { std::string name; bool play; double until; };
+static std::vector<PendingCutscene> g_csPending;     // client
+// Host: the cutscene we forwarded, watched until its sequence stops -- by finishing or by a skip. Neither
+// path reliably calls NotifyCutsceneFinished (measured: GoToEndAndStop on the host's player did not), so
+// the end is read off the sequence player itself.
+static std::string g_csHostRunning;
+static double g_csHostCheckAt = 0;
+static int g_csHostSeenPlaying = 0;
+
 static void H_NotifyPlayCutscene(UObject* self, FName name, void* proxies) {
     ++g_csPlay; NoteCutscene("play", name, proxies);
     o_NotifyPlay(self, name, proxies);
+    // The level script's own PlayCutscene passes the package path; a mission poking the subsystem passes
+    // the short name before that. Forward the real start, once.
+    const std::string n = name.ToString();
+    if (coop::CurrentRole() == coop::Role::Host && players::Count() > 1 && !n.empty() && n[0] == '/' &&
+        !(n == g_csLastSent && g_wsNow - g_csLastSentAt < 3.0)) {
+        g_csLastSent = n; g_csLastSentAt = g_wsNow;
+        coop::SendToAllClients("CSP|" + n);
+        ++g_csForwarded;
+        g_csHostRunning = n; g_csHostSeenPlaying = 0;
+    }
 }
 static void H_NotifyCutsceneFinished(UObject* self, FName name) {
     ++g_csFinish; NoteCutscene("finish", name, nullptr);
     o_NotifyFinished(self, name);
 }
 
+// Host, on the tick: tell clients when the forwarded cutscene's sequence stops here.
+static void WatchHostCutscene() {
+    if (g_csHostRunning.empty() || g_wsNow < g_csHostCheckAt) return;
+    g_csHostCheckAt = g_wsNow + 0.25;
+    UObject* script = FindCutsceneScript(g_csHostRunning);
+    const bool playing = script && CutsceneIsPlaying(script);
+    if (playing) { ++g_csHostSeenPlaying; return; }
+    // Allow the first checks to miss: the Blueprint may start the player a moment after notifying us.
+    if (g_csHostSeenPlaying == 0 && g_wsNow - g_csLastSentAt < 3.0) return;
+    if (players::Count() > 1) coop::SendToAllClients("CSF|" + g_csHostRunning);
+    LOGF("[cutscene] '%s' ended on the host — telling clients", g_csHostRunning.c_str());
+    g_csHostRunning.clear();
+}
+
+// Client, on the tick (PlayCutscene is a Blueprint graph): start or end our own copy. The level may still
+// be streaming in when the start arrives, so a start keeps trying for a few seconds.
+static void DrainCutscenes() {
+    if (g_csPending.empty()) return;
+    std::vector<PendingCutscene> keep;
+    for (auto& p : g_csPending) {
+        UObject* script = FindCutsceneScript(p.name);
+        if (p.play) {
+            if (!script) {
+                if (g_wsNow < p.until) keep.push_back(p);
+                else { ++g_csMirrorFailed; LOGF("[cutscene] '%s' never arrived here — not played", p.name.c_str()); }
+                continue;
+            }
+            if (CutsceneIsPlaying(script)) continue;               // already running (a repeat start)
+            if (UFunction* fn = FindFunction(script, "PlayCutscene"); fn && UE_FIELD(uint8_t, fn, es2off::UFunction::NumParms) == 0) {
+                ProcessEvent(script, fn, nullptr);
+                ++g_csMirrored;
+                LOGF("[cutscene] playing '%s' with the host", p.name.c_str());
+            }
+        } else if (UObject* player = PlayingCutscenePlayer(script)) {
+            // The host's ended (finished or skipped) while ours still runs: end it the way a sequence
+            // ends, so its own end-of-sequence events and the level script's cleanup run here too.
+            // (Calling the level script's NotifyCutsceneFinished does not stop the sequence -- measured.)
+            if (UFunction* fn = FindFunction(player, "GoToEndAndStop"); fn && UE_FIELD(uint8_t, fn, es2off::UFunction::NumParms) == 0) {
+                ProcessEvent(player, fn, nullptr);
+                ++g_csEnded;
+                LOGF("[cutscene] host finished '%s' — ended ours too", p.name.c_str());
+            }
+        }
+    }
+    g_csPending.swap(keep);
+}
+
+static void ResetCutscenes() { g_csPending.clear(); g_csHostRunning.clear(); }
+
+static bool ApplyCutscene(const std::string& body, bool play) {
+    if (body.empty() || g_csPending.size() >= 16) return true;
+    g_csPending.push_back(PendingCutscene{body, play, g_wsNow + 10.0});
+    return true;
+}
+
 static void CmdCutscene(const console::Args&, std::string& out) {
-    out += Format("load=%llu play=%llu finish=%llu  (host and client both log; a client seeing 0 while\n"
-                  "the host counts up is exactly the bug we are chasing)\n",
-                  (unsigned long long)g_csLoad, (unsigned long long)g_csPlay, (unsigned long long)g_csFinish);
+    out += Format("load=%llu play=%llu finish=%llu | host forwarded=%llu | client mirrored=%llu ended=%llu failed=%llu pending=%d\n",
+                  (unsigned long long)g_csLoad, (unsigned long long)g_csPlay, (unsigned long long)g_csFinish,
+                  (unsigned long long)g_csForwarded, (unsigned long long)g_csMirrored, (unsigned long long)g_csEnded,
+                  (unsigned long long)g_csMirrorFailed, (int)g_csPending.size());
     if (g_csSeen.empty()) { out += "no cutscene has been observed on this machine yet\n"; return; }
     for (auto& c : g_csSeen) out += Format("  %-7s %-40s proxies=%d\n", c.what.c_str(), c.name.c_str(), c.proxies);
 }
