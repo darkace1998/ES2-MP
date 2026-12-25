@@ -1059,7 +1059,11 @@ void ResendNpcHp() {
 }
 
 static void HostNpcHpTick(float dt) {
-    if (!g_npcHpSync || players::Count() < 2) return;
+    // Not before a client is flying: until then it is loading, acknowledges nothing, and would have a whole
+    // map's worth of these pile up on the channel its join runs over. ResendNpcHp starts it off.
+    bool flying = false;
+    for (auto* p : players::All()) if (!p->local && p->rxPackets) flying = true;
+    if (!g_npcHpSync || !flying) return;
     g_npcHpAccum += dt;
     if (g_npcHpAccum < 1.0 / g_npcHpHz) return;
     g_npcHpAccum = 0;

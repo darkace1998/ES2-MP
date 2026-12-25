@@ -1242,3 +1242,13 @@ every map creates a new one. A client's screen gives no reason for a refusal; on
 To check live with two instances: `maxplayers 1` on the host, then `connect` on the client. It must not get
 in, and the host must log no `PostLogin` for it. `maxplayers 4`, connect again, and it must. Then jump:
 `maxplayers` must still read 4 on the new map.
+
+## Join snapshot pacing (2026-12-25) -- NOT yet run live
+
+Finding 8. `DrainJoinQueue` sent 8 reliable messages per frame. Now 60 a second per joiner, and only while
+that joiner's transforms keep arriving (pause after 0.5 s of silence): during its level load a client
+acknowledges nothing, so any fixed rate would pile up there. NPC hitpoints wait for the first transform too.
+A live `MT` removes the same task from a waiting snapshot, which would otherwise arrive later with older values.
+
+`world` counts `snapshot=`. A save with 300 records takes about 5 s after the joiner starts flying; the host
+logs `queued ... for joiner` and then `queued message(s) sent`.

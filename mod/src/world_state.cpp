@@ -73,12 +73,22 @@ static float g_xpApplied = 0;
 static bool g_indicatorsDirty = false;
 static double g_refreshAccum = 0;
 // Join snapshots, paced: every entry is one reliable ClientMessage bunch on the joiner's controller
-// channel, and UE drops a connection whose channel has more than 256 reliable bunches in flight. A long
-// host session can hold more cached tasks than that, and the join already puts WELCOME/ROSTER/SD on
-// the same channel in the same frames -- so the snapshot goes out a few per tick, like loadout's chunks.
-struct JoinSnapshot { APlayerController* pc; std::vector<std::string> msgs; size_t next = 0; };
+// channel, and UE drops a connection whose channel has more than 256 reliable bunches in flight. So what
+// counts is how many go out per round trip, and not per frame (8 a tick was 1900/s at 240 fps). A joiner
+// also acknowledges nothing for the seconds its level takes to load, when any rate piles up. Its ship's
+// transforms (20 a second) show that it is awake: no transforms, no snapshot.
+struct JoinSnapshot {
+    APlayerController* pc;
+    std::vector<std::string> msgs;
+    size_t next = 0;
+    double budget = 0;                 // messages that may go out now
+    uint64_t seenRx = 0;               // the player's transform count, and when it last moved
+    double seenAt = 0;
+};
 static std::vector<JoinSnapshot> g_joinQueue;
-static constexpr size_t kSnapshotPerTick = 8;
+static constexpr double kSnapshotRate = 60.0;      // messages per second, per joiner
+static constexpr double kSnapshotBurst = 8.0;      // at most this many in one tick, after a hitch
+static constexpr double kSnapshotSilence = 0.5;    // s without a transform: stop until they resume
 static uint64_t g_snapshotSent = 0;
 
 // Client ops replayed on the tick instead of in the receive path (see OnClientOp).
@@ -140,7 +150,7 @@ static void ServeRecord(APlayerController* pc, const std::string& id) {
     }
     JoinSnapshot* q = nullptr;
     for (auto& e : g_joinQueue) if (e.pc == pc) { q = &e; break; }
-    if (!q) { g_joinQueue.push_back(JoinSnapshot{pc, {}, 0}); q = &g_joinQueue.back(); }
+    if (!q) { g_joinQueue.push_back(JoinSnapshot{pc, {}}); q = &g_joinQueue.back(); }
     for (size_t i = 0; i < parts.size(); ++i)
         q->msgs.push_back(Format("MREC|%s|%zu|%zu|", id.c_str(), i, parts.size()) + parts[i]);
     ++g_recordsServed;
@@ -217,6 +227,15 @@ void ResetSession() {
 }
 
 // ---------------------------------------------------------------- mission mirroring
+// Everyone, joiners included, is about to get this task's current values. A snapshot still waiting to go out
+// has the ones from the moment of joining, and arriving second they would put the joiner's copy back.
+static void DropQueuedTask(const std::string& id) {
+    const std::string prefix = "MT|" + id + "|";
+    for (auto& q : g_joinQueue)
+        for (size_t i = q.msgs.size(); i-- > q.next; )
+            if (q.msgs[i].compare(0, prefix.size(), prefix) == 0) q.msgs.erase(q.msgs.begin() + i);
+}
+
 static void BroadcastTask(void* task) {
     if (!task) return;
     FName idName = UE_FIELD(FName, task, es2off::AMissionTaskBase::MissionTaskID);
@@ -242,6 +261,7 @@ static void BroadcastTask(void* task) {
     now.stationStr = UE_FIELD(FName, task, es2off::AMissionTaskBase::StationID).ToString();
     g_taskCache[key] = now;
     ++g_taskSent;
+    DropQueuedTask(now.id);
     coop::SendToAllClients(Format("MT|%s|%d|%d|%d|%s|%s", now.id.c_str(), state, stage, progress,
                                   now.locStr.c_str(), now.stationStr.c_str()));
 }
@@ -481,15 +501,20 @@ void OnPlayerJoined(APlayerController* pc) {
     if (!snap.msgs.empty()) g_joinQueue.push_back(std::move(snap));
 }
 
-static void DrainJoinQueue() {
-    if (g_joinQueue.empty()) return;
-    JoinSnapshot& q = g_joinQueue.front();
-    // The joiner may be gone again before its snapshot is through (docking rejoins are quick).
-    if (!IsValidObject((UObject*)q.pc) || !players::ByController(q.pc)) { g_joinQueue.erase(g_joinQueue.begin()); return; }
-    for (size_t n = 0; n < kSnapshotPerTick && q.next < q.msgs.size(); ++n, ++q.next) { coop::SendToClient(q.pc, q.msgs[q.next]); ++g_snapshotSent; }
-    if (q.next >= q.msgs.size()) {
-        LOGF("[world] snapshot of %d task(s) sent to %s", (int)q.msgs.size(), GetName((UObject*)q.pc).c_str());
-        g_joinQueue.erase(g_joinQueue.begin());
+static void DrainJoinQueue(float dt) {
+    for (auto it = g_joinQueue.begin(); it != g_joinQueue.end(); ) {
+        JoinSnapshot& q = *it;
+        // The joiner may be gone again before its snapshot is through (docking rejoins are quick).
+        players::Player* pl = IsValidObject((UObject*)q.pc) ? players::ByController(q.pc) : nullptr;
+        if (!pl) { it = g_joinQueue.erase(it); continue; }
+        if (pl->rxPackets != q.seenRx) { q.seenRx = pl->rxPackets; q.seenAt = g_wsNow; }
+        if (!q.seenRx || g_wsNow - q.seenAt > kSnapshotSilence) { q.budget = 0; ++it; continue; }
+        q.budget += dt * kSnapshotRate;
+        if (q.budget > kSnapshotBurst) q.budget = kSnapshotBurst;
+        for (; q.budget >= 1.0 && q.next < q.msgs.size(); q.budget -= 1.0, ++q.next) { coop::SendToClient(q.pc, q.msgs[q.next]); ++g_snapshotSent; }
+        if (q.next < q.msgs.size()) { ++it; continue; }
+        LOGF("[world] %d queued message(s) sent to %s", (int)q.msgs.size(), GetName((UObject*)q.pc).c_str());
+        it = g_joinQueue.erase(it);
     }
 }
 
@@ -533,7 +558,7 @@ static void DrainDeferred() {
 
 void Tick(float dt, bool isHost) {
     g_wsNow += dt;
-    if (isHost) { DrainJoinQueue(); WatchHostCutscene(); return; }
+    if (isHost) { DrainJoinQueue(dt); WatchHostCutscene(); return; }
     DrainDeferred();
     DrainRecords();
     DrainCutscenes();
