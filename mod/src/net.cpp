@@ -6,6 +6,7 @@
 #include "coop.h"
 #include "loadout.h"
 #include "travel.h"
+#include "rules.h"
 #include "steamp2p.h"
 #include "players.h"
 #include <windows.h>
@@ -222,7 +223,10 @@ static void CmdListen(const console::Args& a, std::string& out) {
 static void CmdConnect(const console::Args& a, std::string& out) {
     if (a.size() < 2) { out = "usage: connect <ip[:port]>\n"; return; }
     std::string addr = a[1];
-    if (addr.find(':') == std::string::npos && addr.rfind("steam.", 0) != 0) addr += ":7777";
+    // Every way in ends here (console, LAN row, Steam connect string), and the address goes into a console line.
+    if (!es2coop::IsValidConnectAddr(addr)) { out = "not a valid address: expected ip[:port], a host name, or steam.<id>:<port>\n"; return; }
+    const bool hasPort = addr[0] == '[' ? addr.back() != ']' : addr.find(':') != std::string::npos;
+    if (!hasPort && addr.rfind("steam.", 0) != 0) addr += ":7777";
     // The address decides the driver for THIS connection only. Persisting it left a former Steam joiner
     // on SteamNetDriver for a later LAN `listen`, and opened its P2P accept gate as if it were hosting.
     ApplyNetDriverMode(addr.rfind("steam.", 0) == 0 ? "steam" : "ip", out, /*persist=*/false);
@@ -265,19 +269,17 @@ static void CmdNet(const console::Args&, std::string& out) {
     }
 }
 
-// Player capacity. AGameSession::MaxPlayers comes from the packaged ini (UE default 16), and
-// AGameSession::AtCapacity prefers the net.MaxPlayersOverride cvar when it is > 0. ES2 itself has no
-// player cap of its own, so co-op only needs this raised/confirmed, not patched.
+// Player capacity. AGameSession::MaxPlayers comes from the packaged ini (UE default 16), so the mod sets its
+// own limit (players::EnforceLimit). Lowering it lets two instances test the refusal: `maxplayers 1` on the
+// host, then connect.
 static void CmdMaxPlayers(const console::Args& a, std::string& out) {
     AGameModeBase* gm = GetGameMode(GetWorld());
     if (!gm) { out = "no game mode (host only)\n"; return; }
     UObject* gs = UE_FIELD(UObject*, gm, es2off::AGameModeBase::GameSession);
     if (!gs) { out = "no game session\n"; return; }
     if (a.size() > 1) {
-        int n = atoi(a[1].c_str());
-        UE_FIELD(int32_t, gs, es2off::AGameSession::MaxPlayers) = n;
-        ExecConsoleCommand(Format("net.MaxPlayersOverride %d", n));
-        LOGF("[net] MaxPlayers -> %d", n);
+        players::SetLimit(atoi(a[1].c_str()));
+        if (coop::CurrentRole() == coop::Role::Host) players::EnforceLimit();
     }
     out += Format("GameSession=%s MaxPlayers=%d MaxSpectators=%d (connected=%d)\n",
                   GetName(gs).c_str(),
@@ -287,7 +289,7 @@ static void CmdMaxPlayers(const console::Args& a, std::string& out) {
 }
 
 void Register() {
-    console::Register("maxplayers", "maxplayers [N] - show/raise the host's player capacity", CmdMaxPlayers);
+    console::Register("maxplayers", "maxplayers [1-4] - show/set how many may play, host included", CmdMaxPlayers);
     console::Register("listen", "listen [port=7777] - turn current world into a listen server", CmdListen);
     console::Register("connect", "connect <ip[:port]> - open <addr> (join a host)", CmdConnect);
     console::Register("travel", "travel <map> - UWorld::ServerTravel", CmdTravel);

@@ -16,6 +16,9 @@ struct Player {
     bool local = false;                // this player is driven by this process
     bool alive = false;
     std::string name;
+    std::string version;               // host: the mod version this client reported
+    bool versionChecked = false;       // host: compared (or given up on: older builds never report one)
+    double firstRxTime = 0;            // host: when its ship was first heard from
 
     // --- remote ship smoothing state (host side, for a client-driven pawn) ---
     ue::FVector tgtLoc{};
@@ -27,6 +30,12 @@ struct Player {
     double      lastRxTime = 0;
 };
 
+// How many may play at once, the host included. Never above kMaxPlayers, the slots there are.
+int  Limit();
+void SetLimit(int n);
+// Host, every tick: hand the limit to the engine, which then turns a surplus joiner away at login ("Server
+// full.") before it has a controller or a ship.
+void EnforceLimit();
 void Reset();
 // Host: register a joining controller, assign the next free id. Returns the player.
 Player* RegisterController(ue::APlayerController* pc);

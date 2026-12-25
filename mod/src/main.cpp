@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <string>
 #include "log.h"
+#include "version.h"
 #include "ue.h"
 #include "hooks.h"
 #include "console.h"
@@ -49,6 +50,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
     std::string err;
     if (!ue::Init(err)) { LOGF("ue::Init failed: %s — mod disabled", err.c_str()); return 0; }
+    LOGF("ES2-MP %s", es2coop::Version());
     LOGF("exe base %p, build timestamp matches PDB", (void*)ue::g_base);
 
     if (!hooks::Init()) return 0;

@@ -13,7 +13,7 @@ _Last updated: 2026-08-19_
 | **PDB** | `ES2/Binaries/Win64/ES2-Win64-Shipping.pdb` — **1.8 GB, full, unstripped** (types + globals + publics). Every function RVA and every class layout is available. |
 | Runtime | Proton Experimental (Wine 11), prefix `steamapps/compatdata/1128920/pfx` |
 | Host HW | 8 cores, 15 GB RAM, Intel Iris Xe iGPU, KDE Plasma/Wayland (XWayland available) |
-| Netcode in binary | `UWorld::Listen`, `UWorld::ServerTravel`, `UIpNetDriver`, `UPendingNetGame`, `OnlineSubsystemSteam`, `APlayerController::ServerExecRPC`/`ClientMessage`, `UGameInstance::EnableListenServer`, `UClass::SetUpRuntimeReplicationData` — all present |
+| Netcode in binary | `UWorld::Listen`, `UWorld::ServerTravel`, `UIpNetDriver`, `UPendingNetGame`, `OnlineSubsystemSteam`, `APlayerController::ServerChangeName`/`ClientMessage`, `UGameInstance::EnableListenServer`, `UClass::SetUpRuntimeReplicationData` — all present |
 | Logging | UE_LOG mostly compiled out (NO_LOGGING); only a few custom file logs. The mod brings its own logger. |
 | Game classes | `AESPawn` (ship pawn, player + NPC), `AESPlayerController`, `AESGameModeBase` (+`SpawnDefaultPawnAtTransform_Implementation`), `UESGameInstance`, `UPlayerData`, `UShipMovementComponent`, `UWeaponComponent`, `AWeaponBase`, `AProjectileBase`, `UHealthComponent`, `UGameplayLib` (SpawnPlayerShip/SpawnNPCPawn/GetESPlayerPawn…), `UImGuiDevSubsystem`, `UESCheats` |
 | No network code in game classes | no `Server*/Client*` RPCs in ES2 classes — pure single-player design |
@@ -31,7 +31,7 @@ engine internal directly, so the mod is a thin C++ DLL that:
 2. lets clients `open host:7777` (standard `UPendingNetGame` → `LoadMap` → `Login/PostLogin/RestartPlayer`),
 3. hooks the handful of places where single-player assumptions break (GameMode-on-client, spawners on clients,
    player-ship spawn for remote players, origin shifting, HUD singletons),
-4. uses `APlayerController::ServerExecRPC` (client→server, reliable) and `ClientMessage` (server→client, reliable),
+4. uses `APlayerController::ServerChangeName` (client→server, reliable) and `ClientMessage` (server→client, reliable),
    intercepted by hooks, as a free bidirectional string channel for mod control messages,
 5. adds an own lightweight UDP channel later for high-rate ship transforms if the RPC channel proves insufficient,
 6. replicates extra gameplay properties by flipping `CPF_Net` on selected `FProperty`s on both sides and calling
@@ -42,7 +42,7 @@ Loader: **`dwmapi.dll` proxy** (game imports 4 functions) placed next to the exe
 Hooking: MinHook (vendored). Addresses: generated from the PDB (`sdk/symbols.tsv`, `tools/pdb_types.py`).
 
 Debugging: the mod opens a **TCP debug console on 127.0.0.1:27100+N** (exec console commands, list/dump
-objects, call functions, net status) and writes `Saved/ES2Coop/es2coop-<pid>.log`. Local testing uses two
+objects, call functions, net status) and writes `ES2/Binaries/Win64/ES2Coop/logs/es2coop-<pid>.log`. Local testing uses two
 instances in the same Proton prefix: host with `-nullrhi -nosound` (cheap, headless) + rendered client, or
 two rendered 720p instances.
 
@@ -62,7 +62,7 @@ Primary target: **2-player**; all data structures are per-player arrays (max 4) 
 
 ## 3. Key risks & mitigations
 
-- **Game code assumes `GetGameMode()` non-null on client** → create a local AESGameModeBase on the client too
+- **Game code assumes `GetGameMode()` non-null on client** (never built; the paths that need one are blocked on the client instead) → create a local AESGameModeBase on the client too
   (`UGameInstance::CreateGameModeForURL` + set `UWorld::AuthorityGameMode`), then suppress host-only logic via hooks.
 - **Client-side level spawners/AI** create their own NPCs → hook `UWorld::SpawnActor` on clients: reject non-`bRemoteOwned`
   `AESPawn`/`AProjectileBase` spawns except for the local player ship.
@@ -70,7 +70,7 @@ Primary target: **2-player**; all data structures are per-player arrays (max 4) 
 - **Blueprint CDOs may set `bReplicates=false`** → force on at spawn (`AActor::SetReplicates(true)` + `SetReplicateMovement`).
 - **Hardware** (iGPU, 15 GB) → headless `-nullrhi` host for local tests; real 2-PC test by the user.
 - **Steam single-instance / SteamAPI** → launch the second instance directly through the Proton script; verify.
-- **Engine updates** change addresses → everything is regenerated from the PDB by scripts (`scripts/gen-sdk.sh`).
+- **Engine updates** change addresses → everything is regenerated from the PDB by scripts (`tools/gen_sdk.py`).
 
 ## 4. Repository layout
 
@@ -82,6 +82,6 @@ sdk/symbols.tsv         1.1M symbols; sdk/uclasses.txt; sdk/es2_functions.txt (g
 sdk/gen/*.h             generated RVAs + offsets used by the mod
 mod/src/                the DLL (proxy, core, ue layer, hooks, net, console)
 mod/third_party/minhook
-scripts/                build.sh, deploy.sh, launch-*.sh, console.py, gen-sdk.sh
-.claude/skills/         es2-build, es2-launch, es2-symbols, es2-console, es2-logs
+scripts/                build.sh, deploy.sh, launch-*.sh, console.py
+.claude/skills/         es2-build, es2-launch, es2-symbols, es2-console, es2-coop-test, es2-debug, es2-sdkgen
 ```

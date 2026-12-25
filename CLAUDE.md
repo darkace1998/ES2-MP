@@ -14,8 +14,9 @@ completed Steam join with a second account, docking/stations/mission item reward
 was observed and is verified by `verify.py`).
 
 `docs/NOTES.md` is the authoritative status/findings log (its "Hard-won gotchas" list is the crash
-history); `docs/PLAN.md` the phase plan; `docs/INSTALL.md` the end-user flow. There is no unit test,
-lint, CI or Makefile — the only regression signal is the live two-instance harness below. The project
+history); `docs/PLAN.md` the phase plan; `docs/INSTALL.md` the end-user flow. There is no
+lint or Makefile, and `scripts/test-logic.sh` covers only logic that needs no engine — the real regression signal
+is the live two-instance harness below. The project
 skills under `.claude/skills/es2-*` (build, launch, console, coop-test, debug, symbols, sdkgen) hold the
 detailed runbooks; invoke them rather than re-deriving steps.
 
@@ -35,7 +36,8 @@ scripts/undeploy.sh               # back to vanilla
 ```
 `build.sh` globs `mod/src/*.cpp` (no source list to maintain), shows only `error` lines and
 `unused`/`format` warnings (other warnings are in `build.log`), and ends by printing the four exported
-`Dwm*` names.
+`Dwm*` names. It stamps `git describe` into the DLL (`version.h`); players exchange it on connect
+(`WELCOME`/`VER`) and a mismatch is shown to both, so host and client must run the same DLL.
 
 ### Run (skill: es2-launch)
 ```
@@ -50,6 +52,7 @@ weapon shot (ES2's own null deref in `PlayWeaponFireFX`), so don't use them for 
 
 ### Test (skill: es2-coop-test)
 ```
+scripts/test-logic.sh                            # mod/test/*_test.cpp with the local C++ compiler; no game needed, seconds
 python3 scripts/verify.py [--travel]             # end-to-end checks against the live pair; exit 1 on any FAIL (~2 min, +travel ~4)
 python3 scripts/combat-test.py [secs] [--route 0|1] [--ship]   # client fire -> host-side damage, vs a no-fire baseline
 python3 scripts/loadout-test.py [from] [to]      # ship provenance: client rewrites its blob, host must show it
@@ -58,7 +61,9 @@ python3 scripts/weapon-swap-test.py [swaps]      # equipped-slot / reticle agree
 Harness rules learned the hard way:
 - Tests shell out to `console.py` and regex-parse text. Player names can contain spaces and brackets
   (Steam personas) — never match the name column with `\S+`.
-- Checks that need a nearby enemy degrade to `INFO` rather than `FAIL`; a green run does not prove those paths ran.
+- Checks that need a nearby enemy degrade to `INFO` rather than `FAIL`, counted as "not exercised" at the end; a
+  green run does not prove those paths ran.
+- `combat-test.py`, `loadout-test.py` and `weapon-swap-test.py` exit 0 / 1 / 2 for pass / fail / could not measure.
 - Run `god 1` on both ports before any combat measurement — an idle host parked near enemies dies and voids the run.
 - Wait for the loadout swap (`shipdata stash` shows `applied=1`) before sampling anything on the client;
   applying the blob REPLACES the client pawn, so earlier samples belong to a retired actor.
@@ -149,7 +154,7 @@ calls into them at fixed points:
   `Tick(dt, isHost)` / role-specific ticks.
 - `coop.cpp` message dispatch: host side `combat → loadout → travel → world_state::OnServerOp(fromPC, op, body)`,
   client side `combat → loadout → travel → world_state → loot → respawn::OnClientOp(op, body)`.
-  First `true` wins and unhandled ops are swallowed. `coop` consumes `T|HELLO|SAY` (host) and
+  First `true` wins and unhandled ops are swallowed. `coop` consumes `T|HELLO|VER|SAY` (host) and
   `WELCOME|PT|SAY|ROSTER` (client) before the chain — a new op name must not collide with any of these.
 - `net.cpp` wraps `AESGameModeBase::SpawnDefaultPawnAtTransform` in `loadout::BeginSubstitution/EndSubstitution`;
   `coop.cpp` calls `combat::SetClientDamageBlock` on every role change and `travel::ApplyOriginShiftPolicy`
@@ -224,6 +229,10 @@ object args accept `0xADDR`, a path name, or `world|pc|pawn|gm|gi|engine|netdriv
 - Hooking a function the engine re-enters (`CreateShipDataFromState → GetCurrentShip`) needs a
   re-entrancy guard; mirrored ops are replayed under a `g_applying` flag so the host-side hook doesn't
   re-broadcast, and by calling the saved trampoline `o_X` rather than the public function.
+- Bulk messages to a client (join snapshot, loot) go through an `es2coop::Pacer`: UE drops a connection with more
+  than 256 reliable bunches in flight, and a client acknowledges nothing while its level loads.
+- An address that reaches `open <addr>` must pass `es2coop::IsValidConnectAddr` (`rules.h`); it lands in a UE
+  console line and can come from another player.
 - Hot-path hooks (`UpdateTaskInPlayerData` runs every frame; NPC `StartFire/StopFire` thousands of times)
   must be allocation-free and send only on change.
 - `AESPawn::ShipData` must be filled in `PreInitializeComponents`, before `InitializeComponents`, or
@@ -253,8 +262,4 @@ suppression, 03 combat, 04 travel, 05 missions/loot, 06+08 Steam P2P, 07 death/r
 plus the client-UI desync investigation). Two of them were adversarially re-verified before
 implementation (08 verifies 06, 09 verifies 05) and both found crash-grade ABI errors — treat any
 unverified report's RVAs and ABI as hypotheses: check uniqueness in `sdk/symbols.tsv` and re-read the
-disassembly before hooking. Known doc drift: `docs/PLAN.md` names `ServerExecRPC` as the channel (it is
-`ServerChangeName`), an old log path under `Saved/`, a client-side GameMode that was never built, and a
-`scripts/gen-sdk.sh` / `es2-logs` skill that don't exist (use `tools/gen_sdk.py` and es2-debug);
-`README.md` says six skills and its status paragraph predates combat/world-state/travel sync; the
-es2-sdkgen skill's step 5 says `PE_TIMESTAMP` regenerates itself (it is the hand-maintained literal).
+disassembly before hooking. `docs/PLAN.md` is the original plan: a client-side GameMode it mentions was never built.

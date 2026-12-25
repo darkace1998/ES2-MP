@@ -45,17 +45,25 @@ static uint64_t g_sent = 0, g_heard = 0;
 struct Seen { Host host; uint64_t lastMs = 0, firstMs = 0; bool loopback = false; };
 static std::map<uint32_t, Seen> g_seen;          // by the host's nonce
 
+static uint64_t g_retryAtMs = 0;                 // after a failed open: not again before this
+static constexpr uint64_t kRetryMs = 30000;
+
 static bool OpenSocket() {
     if (g_sock != INVALID_SOCKET) return true;
-    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);   // refcounted; the console may or may not have started it
+    const uint64_t now = GetTickCount64();
+    if (now < g_retryAtMs) return false;
+    const bool firstTry = g_retryAtMs == 0;          // one log line, not one every half minute
+    g_retryAtMs = now + kRetryMs;
+    static bool wsaUp = false;                       // refcounted; the console may or may not have started it
+    if (!wsaUp) { WSADATA wsa; wsaUp = WSAStartup(MAKEWORD(2, 2), &wsa) == 0; }
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == INVALID_SOCKET) { LOGF("[lan] socket() failed %d", WSAGetLastError()); return false; }
+    if (s == INVALID_SOCKET) { if (firstTry) LOGF("[lan] socket() failed %d — LAN discovery off, retrying every 30 s", WSAGetLastError()); return false; }
     BOOL one = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one);   // two instances on one machine
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char*)&one, sizeof one);
     sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_ANY); addr.sin_port = htons(kBeaconPort);
     if (bind(s, (sockaddr*)&addr, sizeof addr) != 0) {
-        LOGF("[lan] bind to udp %d failed (%d) — LAN discovery off", kBeaconPort, WSAGetLastError());
+        if (firstTry) LOGF("[lan] bind to udp %d failed (%d) — LAN discovery off, retrying every 30 s", kBeaconPort, WSAGetLastError());
         closesocket(s); return false;
     }
     u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
@@ -78,7 +86,7 @@ static void MaybeBeacon(float dt) {
     if (g_sendAccum < kBeaconEvery) return;
     g_sendAccum = 0;
     std::string msg = Format("ES2COOP1|%u|%d|%d|%d|%s|%s", g_nonce, travel::ListenPort(), players::Count(),
-                             players::kMaxPlayers, Clean(WorldName(GetWorld())).c_str(), Clean(coop::LocalPlayerName()).c_str());
+                             players::Limit(), Clean(WorldName(GetWorld())).c_str(), Clean(coop::LocalPlayerName()).c_str());
     sockaddr_in to{}; to.sin_family = AF_INET; to.sin_port = htons(kBeaconPort);
     for (u_long ip : {INADDR_BROADCAST, (u_long)INADDR_LOOPBACK}) {
         to.sin_addr.s_addr = htonl(ip);
@@ -134,6 +142,11 @@ std::vector<Host> Hosts() {
     std::vector<Host> out;
     for (auto& [t, h] : v) out.push_back(h);
     return out;
+}
+
+bool IsFull(const std::string& addr) {
+    for (auto& [nonce, s] : g_seen) if (s.host.addr == addr) return s.host.Full();
+    return false;
 }
 
 static void CmdLan(const console::Args& a, std::string& out) {

@@ -19,6 +19,7 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
 #include <windows.h>
 #include <cstdlib>
 
@@ -63,6 +64,9 @@ static int g_listenPort = 7777;
 static bool g_wasHosting = false;         // host: we jumped while hosting, re-listen when the map is up
 static double g_now = 0;
 static double g_relistenAt = 0;
+static double g_saveLoadUntil = 0;        // host: a save load was just requested (see OnSaveLoad)
+static constexpr double kSaveLoadWindow = 30.0;
+static std::string g_jumpRequest;       // host: the location a client asked for, taken on the next tick
 static std::string g_hostAddr;            // client: where to reconnect after the host jumps
 static double g_reconnectAt = 0;
 static int g_reconnectTries = 0;
@@ -75,7 +79,9 @@ static bool g_leftSession = false;        // client -> standalone seen; still wa
 static bool g_dockedAway = false;
 static std::string g_dockedMap;           // the station/cinematic map we left into
 static int g_lastNetMode = -1;
+static bool g_wasInSession = false;       // client: the host answered on the connection we are (or were) on
 static constexpr double kDockReturnSettle = 10.0;   // let the location finish coming up before connecting
+static constexpr double kRetrySettle = 6.0;         // same as the menu's join from the splash
 static double g_reconnectDelay = 18.0;   // the host needs ~15s to load the new location and re-listen
 
 // ---------------------------------------------------------------- world origin shifting
@@ -116,10 +122,15 @@ static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, con
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
     std::string lvl = levelName.ToString();
-    if (g_coopTravel && nm == 2 /*ListenServer*/ && players::Count() > 1 && !IsFrontEndMap(lvl)) {
+    const bool saveLoad = g_now < g_saveLoadUntil;
+    g_saveLoadUntil = 0;
+    // Hosting survives the jump whether or not anyone is connected right now: a client that is docked is
+    // out of the session and rejoins later, and a friend may not have joined yet. (This used to need a
+    // connected player, so a host that jumped alone stopped hosting for good.)
+    if (g_coopTravel && nm == 2 /*ListenServer*/ && !saveLoad && !IsFrontEndMap(lvl)) {
         std::string opt = options ? reinterpret_cast<const FString*>(options)->ToUtf8() : std::string();
         ++g_redirects;
-        if (g_mode == "servertravel") {
+        if (g_mode == "servertravel" && players::Count() > 1) {
             std::string url = lvl;
             if (!opt.empty()) url += (opt[0] == '?' ? "" : "?") + opt;   // ES2 already prefixes '?' sometimes
             if (url.find("listen") == std::string::npos) url += "?listen";
@@ -131,6 +142,7 @@ static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, con
             LOGF("[travel] ServerTravel -> %d", (int)ok);
             if (ok) return;
             LOGF("[travel] ServerTravel refused, falling back to vanilla OpenLevel");
+            g_wasHosting = true;       // that drops the Listen option like any other jump
         } else {
             // Tell the clients where we are going and that they should come back to us afterwards, then
             // perform ES2's own jump untouched.
@@ -152,13 +164,23 @@ bool OnClientOp(const std::string& op, const std::string& body) {
     return true;
 }
 
-void SetHostAddress(const std::string& addr) { g_hostAddr = addr; LOGF("[travel] host address remembered: %s", addr.c_str()); }
+void SetHostAddress(const std::string& addr) {
+    if (!es2coop::IsValidConnectAddr(addr)) { LOGF("[travel] not a valid host address, ignored"); return; }   // reconnects put it in a console line
+    g_hostAddr = addr;
+    LOGF("[travel] host address remembered: %s", addr.c_str());
+}
+void OnSaveLoad() { g_saveLoadUntil = g_now + kSaveLoadWindow; }
 void SetListenPort(int port) { g_listenPort = port; }
 int  ListenPort() { return g_listenPort; }
 
 // Driven from the coop tick on both sides.
 void Tick(float dt, bool isHost) {
     g_now += dt;
+    if (!g_jumpRequest.empty()) {
+        std::string loc;
+        loc.swap(g_jumpRequest);
+        if (isHost) DoChangeLocation(loc);
+    }
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
     std::string world = WorldName(w);
@@ -193,8 +215,13 @@ void Tick(float dt, bool isHost) {
     // EmptyTransitionMap first, so deciding immediately either misses the station (the edge is already
     // spent by the time the real map loads) or latches onto the transition map. Latch the edge, then
     // decide once the world has settled.
-    if (g_lastNetMode == 3 && nm == 0 && !g_hostAddr.empty() && g_reconnectAt == 0 && !g_dockedAway)
+    //
+    // Only a session the host answered in can be left: a failed `open` makes the same Client -> Standalone
+    // edge, and taking it for a dock armed a rejoin on the player's next solo jump.
+    if (nm == 3 && coop::Welcomed()) g_wasInSession = true;
+    if (g_lastNetMode == 3 && nm == 0 && g_wasInSession && !g_hostAddr.empty() && g_reconnectAt == 0 && !g_dockedAway)
         g_leftSession = true;
+    if (nm == 0) g_wasInSession = false;
     g_lastNetMode = nm;
 
     if (g_leftSession) {
@@ -237,8 +264,12 @@ void Tick(float dt, bool isHost) {
         // We are still attached to the host that is about to tear the world down; wait for the drop.
         // (Checking "am I a client?" before we have even tried once used to cancel the reconnect
         // instantly, because the old connection is still alive in the same tick the host announces.)
+        // Client net mode alone is not success: it reads Client while an `open` is in flight and drops
+        // back when that fails, which used to end the retries after the first one. Wait for WELCOME.
         if (nm == 3) {
-            if (g_reconnectTries > 0) { LOGF("[travel] reconnected to %s", g_hostAddr.c_str()); g_reconnectAt = 0; g_reconnectTries = 0; }
+            if (g_reconnectTries > 0 && coop::Welcomed()) { LOGF("[travel] reconnected to %s", g_hostAddr.c_str()); g_reconnectAt = 0; g_reconnectTries = 0; }
+            // If this attempt fails we land on a freshly loaded map; let it settle before the next one.
+            else if (g_reconnectTries > 0 && g_reconnectAt < g_now + kRetrySettle) g_reconnectAt = g_now + kRetrySettle;
             return;
         }
         if (g_now < g_reconnectAt) return;
@@ -264,7 +295,7 @@ void Tick(float dt, bool isHost) {
 bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
     if (op != "JUMPREQ") return false;
     LOGF("[travel] player requested a jump to %s", body.c_str());
-    DoChangeLocation(body);
+    g_jumpRequest = body;                                   // a location change is far too much for the net receive path
     return true;
 }
 

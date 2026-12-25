@@ -33,7 +33,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Death | game-over is 100% Blueprint and game-mode-side. The game-over pawn is never possessed (hard veto on `AController::Possess`), the player is respawned in their own ship with hull/shield restored, and `LoadGame`/`ReturnToMainMenu` are blocked while a session is live (host: only while another player is connected; client: `LoadGame` always). |
 | Travel | `goto <LocationID>` runs ES2's real `ChangeLocation`; the host re-listens on the far side and clients auto-reconnect. World origin shifting forced off (it desynced all absolute coordinates). |
 | Steam P2P | `SteamNetDriver` verified live with `bIsPassthrough=0` (real P2P). The accept gate ES2 leaves shut (`GetNumSessions()<=0`) is forced open while hosting. `steam` self-checks the whole path and prints the join address. |
-| Capacity | `maxplayers` (GameSession default 16; ES2 has no cap of its own) |
+| Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
 - **Correct for desync, never aim FOR the player.** The first version of the aim fix replaced the
@@ -1193,3 +1193,92 @@ Verified: host start -> client `Playing` (screenshot: letterboxed cutscene on th
 client `Stopped`, HUD back (screenshot); `verify.py` 31/31 on that session. Not yet seen: a cutscene
 started by a real mission (its proxies may then include the player's own pawn — those would be the host's
 pointers, which the client never receives; the client plays with the level's helper proxies).
+
+## Four fixes from the 2026-12-24 audit (2026-12-25) -- NOT yet run live
+
+Findings 1, 2, 3 and 5 of `docs/audits/2026-12-24-audit.md`. Checked by running the real `travel.cpp`,
+`respawn.cpp` and `loadout.cpp` against a fake engine on Linux, where the old code showed all four bugs and
+the new code none. The game itself has not run this build.
+
+- **Ship transfer.** Chunks are split up front (`text_chunks.h`), so the announced total is exact. No `SDOK`
+  within 10 s means a resend, three at most, then an `ERROR` line in the client's log.
+- **Hosting across a jump** no longer needs a connected player. `travel::OnSaveLoad` marks a save load, which
+  still ends hosting when the host is alone.
+- **"Joined" means `coop::Welcomed()`**, not net mode Client, which also reads true while an `open` is in
+  flight. Used by the reconnect loop, the menu join and the "did we leave a session?" test.
+- **Respawn** re-possesses the old pawn and tries again when `RestartPlayer` spawns nothing.
+
+To check live: `verify.py --travel`; a host-only session that jumps with `goto` and must still be listening;
+a client that is docked while the host jumps; `connect` from a loaded map before the host is up.
+
+## Late-join hitpoints and the version check (2026-12-25) -- NOT yet run live
+
+Findings 4 and 6 of the same audit, checked the same way (real `coop.cpp`, `combat.cpp` and `players.cpp`
+against a fake engine).
+
+- **Hitpoints.** The host reports only changes, against one shared "last sent". `combat::ResendNpcHp` forgets
+  those values (not the announced deaths) when a client's first transform arrives, the first sign that it is
+  past its loading screen. Waiting for the ghost query, as the audit suggested, would miss a client with
+  nothing to ask about.
+- **Values for an NPC that has not replicated yet** are held on the client (`g_heldHp`) and applied when it
+  appears. An entry goes only after a later pass finds the values still there, in case the actor initialises
+  its own hitpoints after we wrote. `combat` shows `heldHp / landed / expired`; expired should stay 0.
+- **Version.** `scripts/build.sh` stamps `git describe`. The host's goes out as a third `WELCOME` field, the
+  client answers `VER|<version>`. Older builds ignore both, and are recognised by their silence.
+- **The message on screen is the unproven part.** It goes through `AESHUD::AddLogMessage`, whose parameters
+  are not in the SDK. The mod reads them by reflection and calls it only if everything besides the one text is
+  a plain value; otherwise it logs `cannot show notices on the HUD: AddLogMessage(...)`. The log line
+  `WARNING: ES2-MP version mismatch` is written either way.
+
+To check live: `coop notice hello` in a session, and look for it on the HUD; damage an NPC, connect a client
+and compare its bars; `coop` on both sides for the versions.
+
+## Player limit (2026-12-25) -- NOT yet run live
+
+Finding 7. The engine already refuses a surplus joiner at login (`AGameSession::AtCapacity`, "Server full."),
+but it counted to 16. `players::EnforceLimit` writes 4 into the live `GameSession` from the host tick, because
+every map creates a new one. A client's screen gives no reason for a refusal; only LAN rows show FULL.
+
+To check live with two instances: `maxplayers 1` on the host, then `connect` on the client. It must not get
+in, and the host must log no `PostLogin` for it. `maxplayers 4`, connect again, and it must. Then jump:
+`maxplayers` must still read 4 on the new map.
+
+## Join snapshot pacing (2026-12-25) -- NOT yet run live
+
+Finding 8. `DrainJoinQueue` sent 8 reliable messages per frame. Now 60 a second per joiner, and only while
+that joiner's transforms keep arriving (pause after 0.5 s of silence): during its level load a client
+acknowledges nothing, so any fixed rate would pile up there. NPC hitpoints wait for the first transform too.
+A live `MT` removes the same task from a waiting snapshot, which would otherwise arrive later with older values.
+
+`world` counts `snapshot=`. A save with 300 records takes about 5 s after the joiner starts flying; the host
+logs `queued ... for joiner` and then `queued message(s) sent`.
+
+## The rest of the audit (2026-12-25) -- NOT yet run live
+
+Findings 9 to 15 and the "Low" list. The decisions that need no engine are in `mod/src/rules.h`, tested by
+`mod/test/rules_test.cpp`; the rest was checked with the real sources against a fake engine and, for the console
+and LAN discovery, real sockets on Linux.
+
+- **Loot** goes through a line per player, paced like the join snapshot (`es2coop::Pacer`, now used by both).
+  A line holds 2000 messages; beyond that whole drops are skipped and counted (`loot`: `queueFull`). The host
+  logs `[loot] largest item so far: N bytes in M messages`: real sizes have never been measured.
+- **Missions.** On its first word about a task the client compares it with its own record. If its own is further
+  (finished, or a later stage or progress), that task is left alone until the host has caught up; after that it
+  follows the host in both directions, so a mission that fails or restarts in the session does so for everyone.
+  While a task is held back the two HUDs can show different objectives. `world` counts it as `kept ours`.
+- **World changes** are told apart by address, array index and serial number (`ue::ObjectChanged`). UE hands out
+  the serial only when something first takes a weak pointer, so 0 turning into a number is not a new world.
+- **Pause.** `PauseCount` lets a pop through in a session only when its push went through before the session. Both
+  counts are dropped on a world change, because what ES2 does with its own counter there is not known.
+- **Console.** The connection is closed when its first line is an HTTP request line, which covers a page's POST
+  and a WebSocket. Any program on the same machine can still use the console.
+- **Component lookups** remember, per actor class, the property offsets whose declared class can hold the wanted
+  component. An offset that is empty now is still looked at next time.
+
+To check live, besides `verify.py --travel`:
+- kill something that drops a lot, and compare `loot items` on both sides; read the largest-item line;
+- join a host whose save is behind: `missions` on the client must keep its own state, and `world` must count it;
+- open the pause menu, host from it, close it: the game must run, also after going back to single player;
+- skip a cutscene on the host while the client is still loading it;
+- damage a few enemies with the client: bars, aim and locks still depend on the component lookups;
+- `goto` from the client's console still takes both along.

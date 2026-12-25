@@ -1,6 +1,6 @@
 ---
 name: es2-coop-test
-description: Run and interpret the Everspace 2 co-op regression tests — full session bring-up, the 19-check end-to-end verifier, the loadout provenance test and the combat authority test. Use after changing mod code to confirm co-op still works, or to diagnose which co-op feature regressed. Triggers: "verify coop", "run the coop tests", "did I break multiplayer", "test the loadout", "test combat routing".
+description: Run and interpret the Everspace 2 co-op regression tests — full session bring-up, the end-to-end verifier, the loadout provenance test and the combat authority test. Use after changing mod code to confirm co-op still works, or to diagnose which co-op feature regressed. Triggers: "verify coop", "run the coop tests", "did I break multiplayer", "test the loadout", "test combat routing".
 ---
 
 # ES2 co-op regression testing
@@ -10,11 +10,12 @@ Every check runs against two live game instances. A full cycle is ~4 minutes.
 ## Full cycle
 ```
 scripts/coop-session.sh --kill        # host(27100) + client(27101): load save, listen, connect  (~3 min)
-python3 scripts/verify.py             # 19 checks, ~2 min
-python3 scripts/verify.py --travel    # 21 checks incl. a co-op location jump, ~4 min
+python3 scripts/verify.py             # about 30 checks, ~2 min
+python3 scripts/verify.py --travel    # plus a co-op location jump, ~4 min
 scripts/coop-session.sh --kill --steam # same, but the host uses Steam P2P transport
 ```
-`verify.py` prints PASS/FAIL per check and exits non-zero if any failed. What it covers:
+`verify.py` prints PASS/FAIL per check and exits non-zero if any failed. Checks that found nothing to measure
+print INFO and are counted at the end as "not exercised": a green run says nothing about those. What it covers:
 roles (listen server / client), same world, player registry, client→host transform flow,
 movement authority (`repMove=0`, i.e. no rubberbanding), world origin shifting disabled,
 the host holding the client's ship loadout, the client's trigger driving the host-side weapon
@@ -25,6 +26,7 @@ client-side damage suppression plus NPC fire mirroring, player capacity, and (wi
 a jump takes both players along.
 
 ## Targeted tests
+`loadout-test.py`, `combat-test.py` and `weapon-swap-test.py` exit 0 on a pass, 1 on a failure and 2 when they could not measure.
 - **Loadout provenance**: `python3 scripts/loadout-test.py coil_gun scatter_gun` — has the client
   rewrite its outgoing ship blob, forces the host to re-apply it, then prints both players' equipped
   weapons *as the host sees them*. The client's pawn must show the rewritten weapon and the host's

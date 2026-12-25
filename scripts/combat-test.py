@@ -8,6 +8,7 @@ enemy's health on the HOST. The host player is left alone (and made invulnerable
 the client's routed fire can explain a change.
 
 Usage: combat-test.py [seconds=15] [--route 0|1]
+Exit code: 0 = as expected (damage with route 1, none with the control run route 0), 1 = not, 2 = could not measure.
 """
 import subprocess, sys, os, re, time
 
@@ -139,15 +140,20 @@ def main():
     p2 = hp_of()
     fired = (p1[0] - p2[0]) if (p1 and p2) else None
     print(f'PHASE 2 (client fires, {secs}s): {p1} -> {p2}   hull loss = {fired}')
+    if p1 is None or amb is None:
+        print('==> INCONCLUSIVE: the target was gone before the client fired'); return 2
+    damaged = p2 is None or fired > amb + 0.01
     if p2 is None:
         print(f'==> TARGET DESTROYED while the client fired (route={route})')
-    elif fired is not None and amb is not None and fired > amb + 0.01:
+    elif damaged:
         print(f'==> ATTRIBUTABLE DAMAGE: {fired:.3f} vs ambient {amb:.3f} (route={route})')
     else:
         print(f'==> no damage attributable to client fire (route={route})')
     print('client:', con(CLIENT, 'combat').split('\n')[0])
     print('host:  ', con(HOST, 'combat').split('\n')[0])
-    return 0
+    ok = damaged == (route == '1')
+    print('PASS' if ok else 'FAIL')
+    return 0 if ok else 1
 
 if __name__ == '__main__':
     sys.exit(main())

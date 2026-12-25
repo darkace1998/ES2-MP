@@ -50,13 +50,37 @@ static APlayerController* LocalPC() { return GetFirstLocalPlayerController(GetWo
 
 // AActor::OwnedComponents is a TSet (not a TArray), so instead we resolve the component through the
 // actor's own reflected ObjectProperties, which is both simpler and stable across Blueprint layouts.
+//
+// Listing a class's properties builds a string for every one of them, and this runs for every NPC several
+// times a second, so the offsets that can hold a `want` are remembered per actor class. Offsets, not the
+// component found: one that is empty now may be filled later. Cleared on a world change; the class name
+// catches an address that was recycled within a world.
+struct ComponentSlots { bool known = false; FName cls; std::vector<int32_t> offsets; };
+static std::map<std::pair<UClass*, UClass*>, ComponentSlots> g_componentSlots;
+
+static const std::vector<int32_t>& SlotsFor(AActor* actor, UClass* want) {
+    UClass* cls = GetClass((UObject*)actor);
+    const FName name = GetFName((UObject*)cls);
+    ComponentSlots& s = g_componentSlots[{cls, want}];
+    if (s.known && s.cls == name) return s.offsets;
+    s.known = true;
+    s.cls = name;
+    s.offsets.clear();
+    for (auto& p : GetProperties((UStruct*)cls, true)) {
+        if (p.TypeName != "ObjectProperty") continue;
+        // Declared as something unrelated: it can never hold one.
+        UClass* decl = p.Prop ? UE_FIELD(UClass*, p.Prop, es2off::FObjectPropertyBase::PropertyClass) : nullptr;
+        if (decl && !IsChildOf((UStruct*)decl, (UStruct*)want) && !IsChildOf((UStruct*)want, (UStruct*)decl)) continue;
+        s.offsets.push_back(p.Offset);
+    }
+    return s.offsets;
+}
 static UObject* FindComponentOfClass(AActor* actor, const char* className) {
     if (!actor) return nullptr;
     UClass* want = FindClass(className);
     if (!want) return nullptr;
-    for (auto& p : GetProperties((UStruct*)GetClass((UObject*)actor), true)) {
-        if (p.TypeName != "ObjectProperty") continue;
-        UObject* v = UE_FIELD(UObject*, actor, p.Offset);
+    for (int32_t off : SlotsFor(actor, want)) {
+        UObject* v = UE_FIELD(UObject*, actor, off);
         if (v && IsValidObject(v) && IsA(v, want)) return v;
     }
     return nullptr;
@@ -343,7 +367,13 @@ static std::vector<PendingNpcFire> g_pendingNpcFire;
 static bool ApplyNpcFire(const std::string& body) {
     unsigned long long guid = 0; int cat = 0, down = 0;
     if (sscanf(body.c_str(), "%llu|%d|%d", &guid, &cat, &down) != 3) return true;
-    if (g_pendingNpcFire.size() < 256) g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, down != 0});
+    if (down) { if (g_pendingNpcFire.size() < 256) g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, true}); return true; }
+    // A release is never dropped, or the weapon fires on. With the queue full it takes over the last entry for
+    // the same weapon.
+    if (g_pendingNpcFire.size() >= 256)
+        for (auto it = g_pendingNpcFire.rbegin(); it != g_pendingNpcFire.rend(); ++it)
+            if (it->guid == guid && it->cat == cat) { it->down = false; return true; }
+    g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, false});
     return true;
 }
 
@@ -410,9 +440,8 @@ static void ForEachWeaponComponent(AActor* pawn, const std::function<void(UObjec
     if (!pawn || !IsValidObject((UObject*)pawn)) return;
     UClass* want = FindClass("WeaponComponent");
     if (!want) return;
-    for (auto& p : GetProperties((UStruct*)GetClass((UObject*)pawn), true)) {
-        if (p.TypeName != "ObjectProperty") continue;
-        UObject* v = UE_FIELD(UObject*, pawn, p.Offset);
+    for (int32_t off : std::vector<int32_t>(SlotsFor(pawn, want))) {     // a copy: fn may look up another class
+        UObject* v = UE_FIELD(UObject*, pawn, off);
         if (v && IsValidObject(v) && IsA(v, want)) fn(v);
     }
 }
@@ -1049,8 +1078,21 @@ static void H_HealthDepleted(const void* self, AActor* owner, AActor* causer, vo
     o_HealthDepleted(self, owner, causer, instigator, f);
 }
 
+// The stream only carries changes, against one shared "last sent". So a player who joins later (or comes
+// back from docking) was never told about anything damaged before, and what went out while they were still
+// loading was sent too early to land. Forget what was reported, but not which deaths were announced.
+static uint64_t g_npcHpResends = 0;
+void ResendNpcHp() {
+    for (auto& [act, last] : g_npcHpLast) last.hull = last.shield = last.armor = -1;
+    ++g_npcHpResends;
+}
+
 static void HostNpcHpTick(float dt) {
-    if (!g_npcHpSync || players::Count() < 2) return;
+    // Not before a client is flying: until then it is loading, acknowledges nothing, and would have a whole
+    // map's worth of these pile up on the channel its join runs over. ResendNpcHp starts it off.
+    bool flying = false;
+    for (auto* p : players::All()) if (!p->local && p->rxPackets) flying = true;
+    if (!g_npcHpSync || !flying) return;
     g_npcHpAccum += dt;
     if (g_npcHpAccum < 1.0 / g_npcHpHz) return;
     g_npcHpAccum = 0;
@@ -1442,9 +1484,12 @@ static bool ApplyNpcDeath(const std::string& body) {
     return true;
 }
 
+static void ClientHeldHpTick(float dt);
+
 // Runs on the game thread, outside the net receive path. The safety net and the ghost queue live here.
 void ClientDeathFxTick(float dt) {
     g_fxNow += dt;
+    ClientHeldHpTick(dt);
     ClientNpcFireTick();
     RetireGhostsTick();
     if (g_dying.empty()) return;
@@ -1488,11 +1533,59 @@ static bool ApplyUnrepHp(const std::string& body) {
     return true;
 }
 
+// Client: hitpoints for an NPC that has not replicated to us yet. The host will not repeat them until they
+// change, so dropping them left the NPC at full health here. Right after a join that is most of them.
+struct HeldHp { float hull, shield, armor; double since; };
+static std::map<uint64_t, HeldHp> g_heldHp;
+static double g_heldHpAccum = 0, g_heldHpNow = 0;
+static uint64_t g_heldHpTotal = 0, g_heldHpLanded = 0, g_heldHpExpired = 0;
+static constexpr double kHeldHpRetry = 0.5, kHeldHpKeep = 120.0;
+
+static void ClientHeldHpTick(float dt) {
+    g_heldHpNow += dt;
+    g_heldHpAccum += dt;
+    if (g_heldHp.empty() || g_heldHpAccum < kHeldHpRetry) return;
+    g_heldHpAccum = 0;
+    // One walk over the candidates, asking each for its guid. Resolving every held guid on its own would
+    // cost a scan of the whole object array per entry.
+    for (const char* n : kUnreplicatedClasses) {
+        UClass* c = FindClass(n);
+        if (!c) continue;
+        for (AActor* a : GetAllActorsOfClass(GetWorld(), c)) {
+            if (!a || IsGarbage((UObject*)a)) continue;
+            auto it = g_heldHp.find(NetGuidOf((const UObject*)a));
+            if (it == g_heldHp.end()) continue;
+            const HeldHp& h = it->second;
+            // Let go only once a later pass finds the values still there: an actor this new may yet
+            // initialise its own hitpoints over ours.
+            auto holds = [](float have, float want) { return want < 0.f || have < 0.f || fabsf(have - want) < 0.002f; };
+            const float hull = GetHealthRatio(a);
+            if (hull >= 0.f && holds(hull, h.hull) && holds(GetShieldRatio(a), h.shield) && holds(GetArmorRatio(a), h.armor)) {
+                ++g_heldHpLanded;
+                g_heldHp.erase(it);
+                continue;
+            }
+            ApplyRatio(a, "HealthComponent", h.hull);
+            ApplyRatio(a, "ShieldComponent", h.shield);
+            ApplyRatio(a, "ArmorComponent", h.armor);
+        }
+    }
+    for (auto it = g_heldHp.begin(); it != g_heldHp.end(); )
+        if (g_heldHpNow - it->second.since > kHeldHpKeep) { ++g_heldHpExpired; it = g_heldHp.erase(it); } else ++it;
+}
+
 static bool ApplyNpcHp(const std::string& body) {
     unsigned long long guid = 0; float hull = -1, shield = -1, armor = -1;
     if (sscanf(body.c_str(), "%llu|%f|%f|%f", &guid, &hull, &shield, &armor) < 2) return true;
-    AActor* act = ActorFromNetGuid(guid);
-    if (!act) return true;
+    AActor* act = ActorFromNetGuid(guid, false);
+    if (!act) {
+        if (g_heldHp.count(guid) || g_heldHp.size() < 1024) {
+            if (!g_heldHp.count(guid)) ++g_heldHpTotal;
+            g_heldHp[guid] = HeldHp{hull, shield, armor, g_heldHpNow};
+        }
+        return true;
+    }
+    g_heldHp.erase(guid);                          // this is newer
     ApplyRatio(act, "HealthComponent", hull);
     ApplyRatio(act, "ShieldComponent", shield);
     ApplyRatio(act, "ArmorComponent", armor);
@@ -1522,7 +1615,14 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
         if (sscanf(body.c_str(), "%d|%d", &which, &down) != 2) return true;
         // Pressing the trigger fires the weapon (projectile spawns, muzzle FX, Blueprint events), so it
         // happens on the tick, not here inside the net receive path. Order is kept.
-        if (g_pendingHostFire.size() < 64) g_pendingHostFire.push_back(PendingHostFire{from, which, down != 0});
+        which = which ? 1 : 0;
+        // A press can be dropped when the queue is full; a release cannot, or the weapon fires on.
+        if (g_pendingHostFire.size() >= 64) {
+            if (down) return true;
+            for (auto it = g_pendingHostFire.rbegin(); it != g_pendingHostFire.rend(); ++it)
+                if (it->pc == from && it->which == which) { it->down = false; return true; }
+        }
+        g_pendingHostFire.push_back(PendingHostFire{from, which, down != 0});
         return true;
     }
     return false;
@@ -1575,12 +1675,14 @@ void OnWorldChanged() {
     g_npcAim.clear(); g_npcLock.clear(); g_npcAutoAim.clear();
     g_npcTargets.clear(); g_npcCache.clear(); g_npcCacheAge = 0;
     g_npcHpLast.clear(); g_hostNpcCache.clear(); g_hostNpcCacheAge = 0; g_hostNpcCursor = 0;
-    g_ghostQueue.clear();
+    g_ghostQueue.clear(); g_heldHp.clear();
     g_aim.clear(); g_playerAutoAim.clear(); g_playerLock.clear();
     g_playerTargetGuid.clear(); g_playerTargetSeen.clear();
     g_dmgQueue.clear(); g_pendingDmg.clear(); g_pendingDeaths.clear();
     g_dying.clear(); g_dyingSince.clear();
     g_pendingNpcFire.clear(); g_pendingHostFire.clear();
+    g_triggerDown[0] = g_triggerDown[1] = false; g_firingNow = false;   // held across a jump, its release never came
+    g_componentSlots.clear();
     g_explosionClass = nullptr; g_explosionSearched = false;   // classes are per-world-load in practice
     // The bodies themselves are gone with the old world; just forget them (restoring would dereference
     // freed actors, and the fresh world's proxies get converted again on sight).
@@ -1950,6 +2052,9 @@ static void CmdCombat(const console::Args& a, std::string& out) {
                   (unsigned long long)g_npcDeathsSent, (unsigned long long)g_npcDeathsPlayed);
     out += Format("npcHpSync=%d npcHpSent=%llu npcHpApplied=%llu\n", (int)g_npcHpSync,
                   (unsigned long long)g_npcHpSent, (unsigned long long)g_npcHpApplied);
+    out += Format("npcHpResends=%llu heldHp=%d total=%llu landed=%llu expired=%llu\n", (unsigned long long)g_npcHpResends,
+                  (int)g_heldHp.size(), (unsigned long long)g_heldHpTotal, (unsigned long long)g_heldHpLanded,
+                  (unsigned long long)g_heldHpExpired);
     out += Format("npcFollow=%d rate=%.1f followed=%llu snaps=%llu tracked=%d\n", (int)g_npcFollow,
                   g_npcFollowRate, (unsigned long long)g_npcFollowed, (unsigned long long)g_npcFollowSnaps,
                   (int)g_npcCache.size());

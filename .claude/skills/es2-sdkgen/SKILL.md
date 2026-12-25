@@ -24,5 +24,6 @@ Addresses change, so regenerate everything:
 2. `llvm-pdbutil dump --publics "$PDB" > sdk/raw/publics.txt; llvm-pdbutil dump --section-headers "$PDB" > sdk/raw/sections.txt; python3 tools/pdb_publics.py sdk/raw/sections.txt sdk/raw/publics.txt sdk/symbols.tsv`
 3. `llvm-pdbutil dump --types "$PDB" > sdk/raw/types.txt; python3 tools/pdb_types.py index sdk/raw/types.txt`
 4. `python3 tools/gen_sdk.py sdk/symbols.tsv sdk/raw/types.txt sdk/gen`
-5. Update the PE-timestamp guard: it's read from the exe automatically by the mod; the value in `rvas.h` (`PE_TIMESTAMP`) is regenerated — if the game changed, bump the constant in `gen_sdk.py` (`PE_TIMESTAMP = ...`) to the new `TimeDateStamp`.
+5. If the game changed, set `PE_TIMESTAMP` in `tools/gen_sdk.py` to the new exe's `TimeDateStamp` by hand and run
+   step 4 again. It is a literal, not read from the exe; the mod compares it at start and disables itself on a mismatch.
 6. Rebuild (`es2-build`), retest (`es2-launch`).

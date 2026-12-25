@@ -9,7 +9,7 @@ nothing else is modified and no game file is replaced.
 |---|---|
 | Game | EVERSPACE 2, Steam build **18856734** (v1.4.48188) |
 | Who needs it | **Every player.** The host and each client all install the same DLL. |
-| Same version | All players must be on the same game build (see *Version guard* below). |
+| Same version | All players must be on the same game build (see *Version guard* below) and the same ES2-MP version. The game shows a message if the ES2-MP versions differ. |
 | Steam | Required for invites and for the Steam P2P transport. Direct IP works without it. |
 | Network | Direct IP uses **UDP 7777** (host must be reachable / port-forwarded). Steam invites do not need port forwarding. |
 
@@ -148,9 +148,11 @@ Delete `dwmapi.dll` (and `dwmapi.pdb`, if present) from `ES2/Binaries/Win64/`, a
 
 ## Known limitations
 
-- **Up to 4 players.** Two is the tested configuration.
+- **Up to 4 players**, the host included; a fifth is refused. Two is the tested configuration.
 - **Save handling.** Each player keeps their own ship, loadout and progression from their own save.
-  World and mission progress follows the host.
+  World and mission progress follows the host, and what you do together is saved to your own missions too.
+  A mission you have already finished, or taken further than the host, is left alone until the host has
+  caught up with you.
 - **No joining from the main menu itself.** Travelling to a host from that screen crashes the game (ES2's
   own bug), so an invite, a Steam "Join Game" or a LAN pick made there waits until you start or load a
   game, then connects.

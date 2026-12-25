@@ -16,6 +16,7 @@
 // and the sret pointer follows it, (this, sret, ...) — see FShipData::GetShipDataState below.
 // GetCurrentShip is static, so it is simply (sret).
 #include "loadout.h"
+#include "text_chunks.h"
 #include "coop.h"
 #include "players.h"
 #include "console.h"
@@ -80,16 +81,23 @@ static_assert(kSpawnFnLo == 0x5DEC54C, "SpawnDefaultPawnAtTransform moved — re
 static constexpr uint64_t kMaxSubstitutions = 4;
 
 // client-side send state (the blob is far larger than one reliable RPC, so it is chunked)
-static std::string g_pendingSend;
-static size_t g_sendOffset = 0;
-static int g_sendSeq = 0, g_sendTotal = 0;
-static double g_sendAccum = 0;
+static std::vector<std::string> g_sendChunks;
+static size_t g_sendNext = 0;                     // index of the next chunk to go out
+// The host answers a complete ship with SDOK. Without one the player flies a placeholder built from the
+// HOST's ship and nothing on either side says so, so an unanswered ship is sent again.
+static bool g_awaitAck = false;
+static double g_ackWait = 0;
+static int g_resends = 0;
+static constexpr double kAckTimeout = 10.0;
+static constexpr int kMaxResends = 3;
 static constexpr size_t kChunk = 480;             // conservative: stays well inside one reliable bunch
 static bool g_sentThisSession = false;
 static std::string g_tweakFrom, g_tweakTo;   // provenance test: rewrite the blob before sending
 
 // host-side receive state
-static std::map<int, std::string> g_recvBuf;
+struct ShipReceive { std::string text; int next = 0; };   // next = the piece expected; -1 = refused, wait for a new ship
+static std::map<int, ShipReceive> g_recvBuf;
+static constexpr size_t kMaxShipText = 512 * 1024;       // real ships are 15-25 KB
 // host-side respawn scheduling: a client's ship blob only arrives after its pawn was already spawned,
 // so once it lands we rebuild that player's pawn with the substitution armed.
 struct Respawn { double at = 0; bool armed = false; int tries = 0; };
@@ -615,14 +623,12 @@ static bool StartSend() {
         while ((pos = text.find(g_tweakFrom, pos)) != std::string::npos) { text.replace(pos, g_tweakFrom.size(), g_tweakTo); pos += g_tweakTo.size(); ++n; }
         LOGF("[loadout] tweak applied to outgoing ship: '%s' -> '%s' x%zu", g_tweakFrom.c_str(), g_tweakTo.c_str(), n);
     }
-    g_pendingSend = text;
-    g_sendOffset = 0;
-    g_sendSeq = 0;
-    // Upper bound: a chunk may be cut a few bytes short at a UTF-8 boundary, and the host only needs
-    // `seq + 1 >= total` to know the last one has landed, so counting exact chunks is not required --
-    // but the count must never be LOWER than what is sent, or the host stashes a truncated blob.
-    g_sendTotal = (int)((text.size() + (kChunk - 4) - 1) / (kChunk - 4));
-    LOGF("[loadout] sending ship: %zu chars in %d chunks", text.size(), g_sendTotal);
+    // Split up front so the announced total is the exact chunk count. The host completes on
+    // `seq + 1 >= total`: too low and it stashes a truncated blob, too high and it never completes.
+    g_sendChunks = es2coop::SplitUtf8(text, kChunk);
+    g_sendNext = 0;
+    g_awaitAck = true;                             // from the start: the answer may not wait for our bookkeeping
+    LOGF("[loadout] sending ship: %zu chars in %zu chunks", text.size(), g_sendChunks.size());
     return true;
 }
 
@@ -633,25 +639,32 @@ static bool StartSend() {
 static int g_chunksPerTick = 8;
 
 void ClientTick(float dt) {
-    (void)dt;
-    if (g_pendingSend.empty()) return;
-    for (int i = 0; i < g_chunksPerTick && g_sendOffset < g_pendingSend.size(); ++i) {
-        size_t n = g_pendingSend.size() - g_sendOffset;
-        if (n > kChunk) n = kChunk;
-        // The blob is UTF-8 and each chunk is re-decoded on both sides; never cut inside a multi-byte
-        // sequence (back off to the character boundary -- a continuation byte is 10xxxxxx).
-        if (g_sendOffset + n < g_pendingSend.size())
-            while (n > 1 && ((unsigned char)g_pendingSend[g_sendOffset + n] & 0xC0) == 0x80) --n;
+    if (g_sendChunks.empty()) {
+        if (!g_awaitAck) return;
+        g_ackWait += dt < 0.25f ? dt : 0.25f;      // one long loading frame is not ten seconds of silence
+        if (g_ackWait < kAckTimeout) return;
+        g_ackWait = 0;
+        if (g_resends >= kMaxResends) {
+            g_awaitAck = false;
+            LOGF("[loadout] ERROR: the host never acknowledged our ship (%d resends) -- flying a placeholder", g_resends);
+            return;
+        }
+        ++g_resends;
+        LOGF("[loadout] no acknowledgement for our ship after %.0fs -- sending it again (%d/%d)", kAckTimeout, g_resends, kMaxResends);
+        StartSend();                               // if the export fails, the wait simply runs again
+        return;
+    }
+    for (int i = 0; i < g_chunksPerTick && g_sendNext < g_sendChunks.size(); ++i) {
         // Nothing goes out without a local controller; advancing anyway sent the host a blob with a hole
         // in it (ImportText then failed) while this side logged "ship sent".
-        if (!coop::SendToServer(Format("SD|%d|%d|", g_sendSeq, g_sendTotal) + g_pendingSend.substr(g_sendOffset, n))) break;
-        g_sendOffset += n;
-        ++g_sendSeq;
+        if (!coop::SendToServer(Format("SD|%zu|%zu|", g_sendNext, g_sendChunks.size()) + g_sendChunks[g_sendNext])) break;
+        ++g_sendNext;
     }
-    if (g_sendOffset >= g_pendingSend.size()) {
-        LOGF("[loadout] ship sent (%d chunks)", g_sendSeq);
-        g_pendingSend.clear();
-        g_sendOffset = 0;
+    if (g_sendNext >= g_sendChunks.size()) {
+        LOGF("[loadout] ship sent (%zu chunks)", g_sendChunks.size());
+        g_sendChunks.clear();
+        g_sendNext = 0;
+        g_ackWait = 0;
     }
 }
 
@@ -665,11 +678,19 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
     std::string payload = body.substr(p2 + 1);
     players::Player* pl = players::ByController(from);
     if (!pl) return true;
-    if (seq == 0) g_recvBuf[pl->id].clear();
-    g_recvBuf[pl->id] += payload;
+    ShipReceive& rx = g_recvBuf[pl->id];
+    if (seq == 0) rx = ShipReceive{};
+    if (seq != rx.next) return true;                     // the rest of a refused ship, or one whose start we never saw
+    if (rx.text.size() + payload.size() > kMaxShipText) {
+        LOGF("[loadout] ship from player %d is over %zu bytes — refused", pl->id, kMaxShipText);
+        rx = ShipReceive{{}, -1};
+        return true;
+    }
+    rx.text += payload;
+    ++rx.next;
     if (seq + 1 >= total) {
-        StashForPlayer(pl->id, g_recvBuf[pl->id]);
-        g_recvBuf[pl->id].clear();
+        StashForPlayer(pl->id, rx.text);
+        rx = ShipReceive{{}, -1};
         coop::SendToClient(from, "SDOK|1");
         if (g_enabled && !g_applied[pl->id]) g_respawn[pl->id] = Respawn{g_hostNow + 0.2, true};
     }
@@ -678,6 +699,8 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
 
 bool OnClientOp(const std::string& op, const std::string& body) {
     if (op != "SDOK") return false;
+    g_awaitAck = false;
+    g_resends = 0;
     LOGF("[loadout] host acknowledged our ship (%s)", body.c_str());
     return true;
 }
@@ -990,7 +1013,7 @@ static void CmdShipData(const console::Args& a, std::string& out) {
         std::string text, err;
         if (!ExportLocalShip(text, err)) { out += "export failed: " + err + "\n"; return; }
         out += Format("exported ship state: %zu chars, %d chunks of %zu\n", text.size(),
-                      (int)((text.size() + kChunk - 1) / kChunk), kChunk);
+                      (int)es2coop::SplitUtf8(text, kChunk).size(), kChunk);
         out += "head: " + text.substr(0, 300) + "\n";
         if (sub == "export") {
             std::wstring path = es2coop::GetModDir() + L"\\shipdata.txt";
@@ -1178,7 +1201,8 @@ void MaybeSendOnJoin() {
     g_sentThisSession = true;
 }
 void ResetSession() {
-    g_sentThisSession = false; g_pendingSend.clear(); g_sendOffset = 0;
+    g_sentThisSession = false; g_sendChunks.clear(); g_sendNext = 0;
+    g_awaitAck = false; g_ackWait = 0; g_resends = 0;
     g_stash.clear(); g_stashOwner.clear(); g_recvBuf.clear(); g_respawn.clear(); g_applied.clear(); g_condition.clear();
 }
 // The "done for this pawn" latches compare raw pointers. After a map change the allocator can hand

@@ -57,6 +57,20 @@ std::vector<Player*> All() {
     return out;
 }
 
+static int g_limit = kMaxPlayers;
+int Limit() { return g_limit; }
+void SetLimit(int n) { g_limit = n < 1 ? 1 : n > kMaxPlayers ? kMaxPlayers : n; }
+void EnforceLimit() {
+    // AGameSession::AtCapacity reads the live object, and every map brings a new one with the engine's 16.
+    AGameModeBase* gm = GetGameMode(GetWorld());
+    UObject* gs = gm ? UE_FIELD(UObject*, gm, es2off::AGameModeBase::GameSession) : nullptr;
+    if (!gs || !IsValidObject(gs)) return;
+    int32_t& max = UE_FIELD(int32_t, gs, es2off::AGameSession::MaxPlayers);
+    if (max == g_limit) return;
+    LOGF("[players] player limit %d -> %d", max, g_limit);
+    max = g_limit;
+}
+
 Player* RegisterController(APlayerController* pc) {
     if (!pc) return nullptr;
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -75,7 +89,9 @@ Player* RegisterController(APlayerController* pc) {
         LOGF("[players] +%s id=%d pc=%s conn=%p pawn=%s", p.name.c_str(), p.id, GetName((UObject*)pc).c_str(), (void*)conn, GetName((UObject*)p.pawn).c_str());
         return &p;
     }
-    LOGF("[players] registry full, refusing %s", GetName((UObject*)pc).c_str());
+    // Not expected with the limit above in force. Its transforms ask again 20 times a second: log it once.
+    static APlayerController* lastRefused = nullptr;
+    if (pc != lastRefused) { lastRefused = pc; LOGF("[players] registry full, refusing %s", GetName((UObject*)pc).c_str()); }
     return nullptr;
 }
 

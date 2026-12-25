@@ -16,6 +16,7 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
 #include "ue.h"
 #include <windows.h>
 #include <string>
@@ -24,6 +25,8 @@
 
 using namespace ue;
 using es2coop::Format;
+using es2coop::IsValidConnectAddr;
+using es2coop::LooksLikeConnectAddr;
 
 namespace menu {
 
@@ -324,15 +327,6 @@ static std::vector<std::string> TokenizeCmdline(const std::string& s) {
 }
 
 // "steam.<id>:<port>", or a bare "<ip>:<port>".
-static bool LooksLikeConnectAddr(const std::string& t) {
-    if (t.rfind("steam.", 0) == 0) return t.find(':') != std::string::npos;
-    size_t c = t.rfind(':');
-    if (c == std::string::npos || c == 0 || c + 1 >= t.size()) return false;
-    if (t.find('.') == std::string::npos || t.find('.') > c) return false;
-    for (size_t i = 0; i < c; ++i) if (!isdigit((unsigned char)t[i]) && t[i] != '.') return false;
-    for (size_t i = c + 1; i < t.size(); ++i) if (!isdigit((unsigned char)t[i])) return false;
-    return true;
-}
 
 // Find the address a Steam invite launched us with.
 //
@@ -349,7 +343,11 @@ static void CheckInviteCommandLine() {
     const std::vector<std::string> toks = TokenizeCmdline(s8);
     std::string addr;
     for (size_t i = 1; i + 1 < toks.size(); ++i)
-        if (toks[i] == "+connect") { addr = toks[i + 1]; break; }
+        if (toks[i] == "+connect") {
+            addr = toks[i + 1];
+            if (!IsValidConnectAddr(addr)) { LOGF("[menu] the address after +connect is not valid — ignored"); return; }
+            break;
+        }
     if (addr.empty())                                     // start at 1: never look at the exe path
         for (size_t i = 1; i < toks.size(); ++i)
             if (LooksLikeConnectAddr(toks[i])) { addr = toks[i]; break; }
@@ -366,7 +364,7 @@ static std::string SlotLabel(int i) {
         auto hosts = lan::Hosts();
         if (i >= (int)hosts.size()) return {};
         const lan::Host& h = hosts[i];
-        return Format("JOIN  %s  (%d/%d)", h.name.c_str(), h.players, h.maxPlayers);
+        return Format("%s  %s  (%d/%d)", h.Full() ? "FULL" : "JOIN", h.name.c_str(), h.players, h.maxPlayers);
     }
     std::string name = coop::RosterName(i);
     if (name.empty() && i == players::LocalId()) name = coop::LocalPlayerName();
@@ -459,9 +457,11 @@ static void ArmJoin(const std::string& addr, const char* why) {
 }
 
 static void OnSlotClicked(int i) {
+    if (i < 0 || i >= players::kMaxPlayers) return;      // `menu slot <n>` passes whatever was typed
     if (!LobbyVisible()) {                               // a LAN game row
         auto hosts = lan::Hosts();
-        if (i < (int)hosts.size()) ArmJoin(hosts[i].addr, Format("LAN game '%s' picked", hosts[i].name.c_str()).c_str());
+        if (i < (int)hosts.size() && hosts[i].Full()) LOGF("[menu] LAN game '%s' is full (%d/%d)", hosts[i].name.c_str(), hosts[i].players, hosts[i].maxPlayers);
+        else if (i < (int)hosts.size()) ArmJoin(hosts[i].addr, Format("LAN game '%s' picked", hosts[i].name.c_str()).c_str());
         return;
     }
     if (!coop::RosterName(i).empty()) return;           // an occupied slot is just a readout
@@ -577,10 +577,10 @@ void Tick(float dt) {
             std::string addr;
             const std::vector<std::string> toks = TokenizeCmdline(req);
             for (size_t i = 0; i < toks.size(); ++i) {
-                if (toks[i] == "+connect" && i + 1 < toks.size()) { addr = toks[i + 1]; break; }
+                if (toks[i] == "+connect" && i + 1 < toks.size()) { if (IsValidConnectAddr(toks[i + 1])) addr = toks[i + 1]; break; }
                 if (LooksLikeConnectAddr(toks[i])) { addr = toks[i]; break; }
             }
-            if (addr.empty()) LOGF("[menu] Steam join request '%s' carries no address — ignored", req.c_str());
+            if (addr.empty()) LOGF("[menu] Steam join request '%s' carries no valid address — ignored", req.c_str());
             else if (role != coop::Role::None)
                 LOGF("[menu] Steam join request for %s ignored: already in a session as %s — leave it first",
                      addr.c_str(), role == coop::Role::Host ? "host" : "client");
@@ -613,8 +613,13 @@ void Tick(float dt) {
             ++g_joinAttempts;
             g_nextJoinAttempt = g_menuNow + 10.0;
             g_armHost = false;        // joining and hosting are exclusive
-            LOGF("[menu] joining %s from '%s' (attempt %d)", g_pendingJoin.c_str(), wn.c_str(), g_joinAttempts);
-            LOGF("[menu] %s", console::Dispatch("connect " + g_pendingJoin, true).c_str());
+            // A refused `open` throws the player out of the map they are in, so do not even try a full game.
+            if (lan::IsFull(g_pendingJoin)) {
+                LOGF("[menu] %s is full, waiting for a seat (attempt %d)", g_pendingJoin.c_str(), g_joinAttempts);
+            } else {
+                LOGF("[menu] joining %s from '%s' (attempt %d)", g_pendingJoin.c_str(), wn.c_str(), g_joinAttempts);
+                LOGF("[menu] %s", console::Dispatch("connect " + g_pendingJoin, true).c_str());
+            }
             if (g_joinAttempts >= 18) {   // ~3 minutes
                 LOGF("[menu] giving up on the invite to %s — is the host in a game yet?", g_pendingJoin.c_str());
                 g_pendingJoin.clear();
@@ -625,10 +630,11 @@ void Tick(float dt) {
         static bool told = false;
         if (!told) { told = true; LOGF("[menu] invite to %s is armed, but joining from the main menu crashes ES2 — start or load a game and it will connect", g_pendingJoin.c_str()); }
     }
-    // Only a client IN THE HOST'S MAP counts as joined. A failed `open` (host not listening yet) still
-    // flips the world to a client net mode for a moment before bouncing back to the splash, and taking
-    // that at face value cleared the pending join and stopped the retries after one attempt.
-    if (!g_pendingJoin.empty() && coop::CurrentRole() == coop::Role::Client && !inMenu && !inTransition) {
+    // Only a client the host has answered counts as joined. A failed `open` (host not listening yet) still
+    // flips the world to a client net mode for a moment before bouncing back, and taking that at face value
+    // cleared the pending join and stopped the retries after one attempt. The map name cannot tell the two
+    // apart when the join started from a loaded game: we are in a gameplay map either way.
+    if (!g_pendingJoin.empty() && coop::Welcomed() && !inMenu && !inTransition) {
         LOGF("[menu] joined %s after %d attempt(s)", g_pendingJoin.c_str(), g_joinAttempts);
         g_pendingJoin.clear();
         g_joinAttempts = 0;

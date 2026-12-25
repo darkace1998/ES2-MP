@@ -104,6 +104,12 @@ UClass* ClassClass();                              // UClass::StaticClass() — 
 // object array
 int32_t NumObjects();
 UObject* ObjectAt(int32_t index);                  // may be null
+// Which object a pointer meant when it was stored: addresses and array slots are recycled.
+struct ObjectId { const UObject* ptr = nullptr; int32_t index = -1; int32_t serial = 0; };
+ObjectId IdOf(const UObject* o);                   // all empty for null or an invalid pointer
+// Did `now` replace what `last` stood for? UE numbers an object only once something takes a weak pointer to
+// it, so a serial that was 0 and is not any more is still the same object; `last` picks the number up.
+bool ObjectChanged(ObjectId& last, const UObject* now);
 void ForEachObject(const std::function<bool(UObject*)>& fn);  // return false to stop
 
 // finders (cached for classes)
@@ -148,7 +154,7 @@ uint64_t NetGuidOf(const UObject* actor);          // 0 when unknown / unreplica
 // on a client, so the answer is round-tripped (NetGuidOf(result) == guid) and otherwise found by
 // scanning actors on the reliable object -> guid direction. A failed scan is remembered for a few
 // frames so a caller that retries every tick (weapon ticks do) does not walk GUObjectArray per frame.
-AActor*  ActorFromNetGuid(uint64_t guid);
+AActor*  ActorFromNetGuid(uint64_t guid, bool scan = true);   // scan=false: direct lookup only, for a caller that retries
 uint64_t GuidScans();                              // how many full scans ActorFromNetGuid has run
 void     ResetGuidLookup();                        // on a world change: the memo is per world
 

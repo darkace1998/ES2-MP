@@ -7,6 +7,50 @@ Every release is pinned to one game build: the mod compares the game exe's PE ti
 baked into its SDK headers and disables itself if they differ, so after a game patch it stays inert until
 it is regenerated and rebuilt.
 
+## [Unreleased]
+
+Checked against a simulated engine only; not yet run in the game.
+
+### Fixed
+- **About a third of ships never reached the host**, so that player flew a copy of the host's ship for the
+  whole session. The client announced more pieces than it sent and the host kept waiting. Whether it happened
+  depended only on the size of the ship's data, so it hit the same ship every time (0.2.3 and 0.3.0). A ship
+  the host does not acknowledge is now sent again, up to three times.
+- **A host that jumped while alone stopped hosting**, which also locked out a player who was docked at that
+  moment. Hosting now carries over every jump; loading another save or going to the main menu still ends it.
+- **Reconnecting after a jump gave up after one failed try**, and so did a join started from a loaded game.
+  Both now keep retrying until the host has actually answered.
+- **A failed join could trigger a reconnect on the next solo jump.**
+- **A respawn that failed left the player without a ship** for the rest of the session. It is retried now.
+- **Enemies, mines and ore damaged before you joined looked untouched** until they were hit again; the same
+  after coming back from docking. The host now reports them all once a joiner is flying, and a joiner keeps
+  what it hears about a ship it cannot see yet.
+- **A host with a long mission history could lose a joining player.** Mission progress was sent so fast on a
+  high frame rate, or while the joiner was still loading, that the game could drop the connection. It now goes
+  out at a steady rate once the joiner is flying. A mission that advances meanwhile is no longer put back.
+- **A fifth player could connect** and flew around without a slot, in a copy of the host's ship. The game now
+  turns them away. A full LAN game is listed as FULL and cannot be picked.
+- **A big pile of loot could drop a player's connection.** Every item was sent in one go; they now go out at a
+  steady rate, so the last pickups of a very large drop appear a few seconds later. The first drop from a
+  restarted host is no longer lost.
+- **Joining could set your own missions back** when the host was not as far as you. A mission you have finished,
+  or taken further than the host, now stays as it is in your save until the host catches up.
+- **A cutscene the host had already skipped could still play for a player who was loading.**
+- **A weapon could keep firing** after a long stall, when the release of the trigger was lost.
+- **A pause menu opened before a session started and closed during it** could leave the game counted as paused.
+- **Less work per frame** with many enemies around, and while waiting for a cutscene to load.
+- **LAN discovery no longer retries every frame** when its port is taken. It tries again every 30 seconds.
+
+### Security
+- **A web page could send commands to the mod's local console.** Such requests are now cut off before anything
+  runs.
+- **Join addresses are checked** before they reach the game's own console, wherever they come from.
+- An oversized ship from a client is refused.
+
+### Added
+- **Version check.** Both sides compare ES2-MP versions on connect. If they differ, both players get a message
+  naming the two versions. Nobody is disconnected. This also spots 0.3.0 and older.
+
 ## [0.3.0] - 2026-10-01
 
 A feature release on top of a second audit. Every change below was tested live on the two-instance

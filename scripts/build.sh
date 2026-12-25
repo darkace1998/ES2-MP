@@ -10,6 +10,10 @@ mkdir -p "$OUT"
 CXXFLAGS=(-std=c++20 -target x86_64-windows-gnu -shared -fno-rtti -Wall -Wno-unused-function -Wno-unused-variable -Wno-missing-braces
           -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_CRT_SECURE_NO_WARNINGS
           -I"$ROOT/mod/third_party/minhook/include")
+# Players compare this when they connect (mod/src/version.h).
+VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+CXXFLAGS+=("-DES2MP_VERSION=\"$VERSION\"")
+echo "version: $VERSION"
 if [[ "$MODE" == "debug" ]]; then CXXFLAGS+=(-O0 -g); else CXXFLAGS+=(-O2 -g); fi
 SRCS=("$ROOT"/mod/src/*.cpp)
 MH=("$ROOT"/mod/third_party/minhook/src/hook.c "$ROOT"/mod/third_party/minhook/src/buffer.c "$ROOT"/mod/third_party/minhook/src/trampoline.c "$ROOT"/mod/third_party/minhook/src/hde/hde64.c)
