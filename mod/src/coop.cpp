@@ -84,6 +84,7 @@ Role CurrentRole() {
     if (nm == 3) return Role::Client;
     return Role::None;
 }
+bool Welcomed() { return g_welcomed && CurrentRole() == Role::Client; }
 static const char* RoleName(Role r) { return r == Role::Host ? "Host" : r == Role::Client ? "Client" : "None"; }
 
 // ---------------------------------------------------------------- small math
@@ -619,5 +620,6 @@ void OnSaveLoad() {
     // A different save means different mission records; a snapshot built from the old one must not be
     // replayed to the next joiner.
     world_state::ResetSession();
+    travel::OnSaveLoad();
 }
 }

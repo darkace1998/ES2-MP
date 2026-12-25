@@ -1193,3 +1193,20 @@ Verified: host start -> client `Playing` (screenshot: letterboxed cutscene on th
 client `Stopped`, HUD back (screenshot); `verify.py` 31/31 on that session. Not yet seen: a cutscene
 started by a real mission (its proxies may then include the player's own pawn — those would be the host's
 pointers, which the client never receives; the client plays with the level's helper proxies).
+
+## Four fixes from the 2026-12-24 audit (2026-12-25) -- NOT yet run live
+
+Findings 1, 2, 3 and 5 of `docs/audits/2026-12-24-audit.md`. Checked by running the real `travel.cpp`,
+`respawn.cpp` and `loadout.cpp` against a fake engine on Linux, where the old code showed all four bugs and
+the new code none. The game itself has not run this build.
+
+- **Ship transfer.** Chunks are split up front (`text_chunks.h`), so the announced total is exact. No `SDOK`
+  within 10 s means a resend, three at most, then an `ERROR` line in the client's log.
+- **Hosting across a jump** no longer needs a connected player. `travel::OnSaveLoad` marks a save load, which
+  still ends hosting when the host is alone.
+- **"Joined" means `coop::Welcomed()`**, not net mode Client, which also reads true while an `open` is in
+  flight. Used by the reconnect loop, the menu join and the "did we leave a session?" test.
+- **Respawn** re-possesses the old pawn and tries again when `RestartPlayer` spawns nothing.
+
+To check live: `verify.py --travel`; a host-only session that jumps with `goto` and must still be listening;
+a client that is docked while the host jumps; `connect` from a loaded map before the host is up.

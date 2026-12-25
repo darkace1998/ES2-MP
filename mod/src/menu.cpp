@@ -625,10 +625,11 @@ void Tick(float dt) {
         static bool told = false;
         if (!told) { told = true; LOGF("[menu] invite to %s is armed, but joining from the main menu crashes ES2 — start or load a game and it will connect", g_pendingJoin.c_str()); }
     }
-    // Only a client IN THE HOST'S MAP counts as joined. A failed `open` (host not listening yet) still
-    // flips the world to a client net mode for a moment before bouncing back to the splash, and taking
-    // that at face value cleared the pending join and stopped the retries after one attempt.
-    if (!g_pendingJoin.empty() && coop::CurrentRole() == coop::Role::Client && !inMenu && !inTransition) {
+    // Only a client the host has answered counts as joined. A failed `open` (host not listening yet) still
+    // flips the world to a client net mode for a moment before bouncing back, and taking that at face value
+    // cleared the pending join and stopped the retries after one attempt. The map name cannot tell the two
+    // apart when the join started from a loaded game: we are in a gameplay map either way.
+    if (!g_pendingJoin.empty() && coop::Welcomed() && !inMenu && !inTransition) {
         LOGF("[menu] joined %s after %d attempt(s)", g_pendingJoin.c_str(), g_joinAttempts);
         g_pendingJoin.clear();
         g_joinAttempts = 0;

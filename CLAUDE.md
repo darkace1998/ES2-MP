@@ -14,8 +14,9 @@ completed Steam join with a second account, docking/stations/mission item reward
 was observed and is verified by `verify.py`).
 
 `docs/NOTES.md` is the authoritative status/findings log (its "Hard-won gotchas" list is the crash
-history); `docs/PLAN.md` the phase plan; `docs/INSTALL.md` the end-user flow. There is no unit test,
-lint, CI or Makefile — the only regression signal is the live two-instance harness below. The project
+history); `docs/PLAN.md` the phase plan; `docs/INSTALL.md` the end-user flow. There is no
+lint or Makefile, and `scripts/test-logic.sh` covers only logic that needs no engine — the real regression signal
+is the live two-instance harness below. The project
 skills under `.claude/skills/es2-*` (build, launch, console, coop-test, debug, symbols, sdkgen) hold the
 detailed runbooks; invoke them rather than re-deriving steps.
 
@@ -50,6 +51,7 @@ weapon shot (ES2's own null deref in `PlayWeaponFireFX`), so don't use them for 
 
 ### Test (skill: es2-coop-test)
 ```
+scripts/test-logic.sh                            # mod/test/*_test.cpp with the local C++ compiler; no game needed, seconds
 python3 scripts/verify.py [--travel]             # end-to-end checks against the live pair; exit 1 on any FAIL (~2 min, +travel ~4)
 python3 scripts/combat-test.py [secs] [--route 0|1] [--ship]   # client fire -> host-side damage, vs a no-fire baseline
 python3 scripts/loadout-test.py [from] [to]      # ship provenance: client rewrites its blob, host must show it

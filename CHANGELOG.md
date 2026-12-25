@@ -7,6 +7,22 @@ Every release is pinned to one game build: the mod compares the game exe's PE ti
 baked into its SDK headers and disables itself if they differ, so after a game patch it stays inert until
 it is regenerated and rebuilt.
 
+## [Unreleased]
+
+Checked against a simulated engine only; not yet run in the game.
+
+### Fixed
+- **About a third of ships never reached the host**, so that player flew a copy of the host's ship for the
+  whole session. The client announced more pieces than it sent and the host kept waiting. Whether it happened
+  depended only on the size of the ship's data, so it hit the same ship every time (0.2.3 and 0.3.0). A ship
+  the host does not acknowledge is now sent again, up to three times.
+- **A host that jumped while alone stopped hosting**, which also locked out a player who was docked at that
+  moment. Hosting now carries over every jump; loading another save or going to the main menu still ends it.
+- **Reconnecting after a jump gave up after one failed try**, and so did a join started from a loaded game.
+  Both now keep retrying until the host has actually answered.
+- **A failed join could trigger a reconnect on the next solo jump.**
+- **A respawn that failed left the player without a ship** for the rest of the session. It is retried now.
+
 ## [0.3.0] - 2026-10-01
 
 A feature release on top of a second audit. Every change below was tested live on the two-instance

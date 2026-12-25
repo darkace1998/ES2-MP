@@ -5,6 +5,9 @@
 namespace coop {
 enum class Role { None, Host, Client };
 Role CurrentRole();
+// Client: the host has answered on THIS connection. CurrentRole() reads Client while an `open` is still in
+// flight (and may yet fail), so this is the test for "actually joined".
+bool Welcomed();
 void Register();          // console commands
 void OnInit();            // after engine exists (hooks, tick)
 // RPC channel plumbing (called from net.cpp hooks)

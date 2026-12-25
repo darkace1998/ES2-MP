@@ -170,10 +170,11 @@ static AActor* LivePawn(players::Player* pl) {
     return pl->pawn;
 }
 
-static void DoRespawn(players::Player* pl) {
+// False when the player is still without a new ship; the caller tries again.
+static bool DoRespawn(players::Player* pl) {
     UWorld* w = GetWorld();
     AGameModeBase* gm = GetGameMode(w);
-    if (!gm || !pl || !pl->pc) return;
+    if (!gm || !pl || !pl->pc) return false;
     AActor* oldPawn = UE_FIELD(AActor*, pl->pc, es2off::AController::Pawn);
     LOGF("[respawn] player %d: putting them back in a ship (old pawn %s)", pl->id, GetName((UObject*)oldPawn).c_str());
     if (oldPawn) Rva<std::remove_pointer_t<Fn_UnPossess>>(es2rva::AController_UnPossess)(pl->pc);
@@ -188,9 +189,15 @@ static void DoRespawn(players::Player* pl) {
         ++g_respawns;
         LOGF("[respawn] player %d is flying %s again", pl->id, GetName((UObject*)newPawn).c_str());
         if (!pl->local && pl->pc) coop::SendToClient(pl->pc, "RESPAWNED|1");
-    } else {
-        LOGF("[respawn] player %d: RestartPlayer produced no new pawn (pawn=%s)", pl->id, GetName((UObject*)newPawn).c_str());
+        return true;
     }
+    // Nothing spawned: put the old pawn back, so the controller is not left empty and the next attempt still
+    // knows which one to retire. Same recovery as loadout::HostTick.
+    if (!newPawn && oldPawn && IsValidObject((UObject*)oldPawn) && !IsGarbage((UObject*)oldPawn))
+        Rva<std::remove_pointer_t<Fn_Possess>>(es2rva::AController_Possess)(pl->pc, oldPawn);
+    LOGF("[respawn] player %d: RestartPlayer produced no new pawn (pawn now %s)", pl->id,
+         GetName(UE_FIELD(UObject*, pl->pc, es2off::AController::Pawn)).c_str());
+    return false;
 }
 
 void Tick(float dt, bool isHost) {
@@ -209,7 +216,12 @@ void Tick(float dt, bool isHost) {
         }
         if (st.pending && g_now - st.deadSince >= g_delay) {
             st.pending = false;
-            DoRespawn(pl);
+            if (!DoRespawn(pl)) {
+                // Still no ship. Giving up here left the player stranded for the rest of the session.
+                st.deadSince = g_now;
+                st.pending = true;
+                LOGF("[respawn] player %d: trying again in %.0fs", pl->id, g_delay);
+            }
         }
     }
 }
@@ -226,7 +238,7 @@ static void CmdRespawn(const console::Args& a, std::string& out) {
     if (a.size() > 2 && a[1] == "delay") g_delay = atof(a[2].c_str());
     if (a.size() > 2 && a[1] == "now") {
         players::Player* pl = players::ById(atoi(a[2].c_str()));
-        if (pl) { DoRespawn(pl); out += "respawned\n"; } else out += "no such player\n";
+        if (pl) out += DoRespawn(pl) ? "respawned\n" : "respawn failed (see the log)\n"; else out += "no such player\n";
     }
     if (a.size() > 2 && a[1] == "veto") g_vetoGameOverPawn = a[2] == "1";
     if (a.size() > 2 && a[1] == "blockexits") g_blockSessionExits = a[2] == "1";
