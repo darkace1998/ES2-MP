@@ -104,6 +104,12 @@ UClass* ClassClass();                              // UClass::StaticClass() — 
 // object array
 int32_t NumObjects();
 UObject* ObjectAt(int32_t index);                  // may be null
+// Which object a pointer meant when it was stored: addresses and array slots are recycled.
+struct ObjectId { const UObject* ptr = nullptr; int32_t index = -1; int32_t serial = 0; };
+ObjectId IdOf(const UObject* o);                   // all empty for null or an invalid pointer
+// Did `now` replace what `last` stood for? UE numbers an object only once something takes a weak pointer to
+// it, so a serial that was 0 and is not any more is still the same object; `last` picks the number up.
+bool ObjectChanged(ObjectId& last, const UObject* now);
 void ForEachObject(const std::function<bool(UObject*)>& fn);  // return false to stop
 
 // finders (cached for classes)

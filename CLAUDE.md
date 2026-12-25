@@ -61,7 +61,9 @@ python3 scripts/weapon-swap-test.py [swaps]      # equipped-slot / reticle agree
 Harness rules learned the hard way:
 - Tests shell out to `console.py` and regex-parse text. Player names can contain spaces and brackets
   (Steam personas) — never match the name column with `\S+`.
-- Checks that need a nearby enemy degrade to `INFO` rather than `FAIL`; a green run does not prove those paths ran.
+- Checks that need a nearby enemy degrade to `INFO` rather than `FAIL`, counted as "not exercised" at the end; a
+  green run does not prove those paths ran.
+- `combat-test.py`, `loadout-test.py` and `weapon-swap-test.py` exit 0 / 1 / 2 for pass / fail / could not measure.
 - Run `god 1` on both ports before any combat measurement — an idle host parked near enemies dies and voids the run.
 - Wait for the loadout swap (`shipdata stash` shows `applied=1`) before sampling anything on the client;
   applying the blob REPLACES the client pawn, so earlier samples belong to a retired actor.
@@ -227,6 +229,10 @@ object args accept `0xADDR`, a path name, or `world|pc|pawn|gm|gi|engine|netdriv
 - Hooking a function the engine re-enters (`CreateShipDataFromState → GetCurrentShip`) needs a
   re-entrancy guard; mirrored ops are replayed under a `g_applying` flag so the host-side hook doesn't
   re-broadcast, and by calling the saved trampoline `o_X` rather than the public function.
+- Bulk messages to a client (join snapshot, loot) go through an `es2coop::Pacer`: UE drops a connection with more
+  than 256 reliable bunches in flight, and a client acknowledges nothing while its level loads.
+- An address that reaches `open <addr>` must pass `es2coop::IsValidConnectAddr` (`rules.h`); it lands in a UE
+  console line and can come from another player.
 - Hot-path hooks (`UpdateTaskInPlayerData` runs every frame; NPC `StartFire/StopFire` thousands of times)
   must be allocation-free and send only on change.
 - `AESPawn::ShipData` must be filled in `PreInitializeComponents`, before `InitializeComponents`, or
@@ -256,8 +262,4 @@ suppression, 03 combat, 04 travel, 05 missions/loot, 06+08 Steam P2P, 07 death/r
 plus the client-UI desync investigation). Two of them were adversarially re-verified before
 implementation (08 verifies 06, 09 verifies 05) and both found crash-grade ABI errors — treat any
 unverified report's RVAs and ABI as hypotheses: check uniqueness in `sdk/symbols.tsv` and re-read the
-disassembly before hooking. Known doc drift: `docs/PLAN.md` names `ServerExecRPC` as the channel (it is
-`ServerChangeName`), an old log path under `Saved/`, a client-side GameMode that was never built, and a
-`scripts/gen-sdk.sh` / `es2-logs` skill that don't exist (use `tools/gen_sdk.py` and es2-debug);
-`README.md` says six skills and its status paragraph predates combat/world-state/travel sync; the
-es2-sdkgen skill's step 5 says `PE_TIMESTAMP` regenerates itself (it is the hand-maintained literal).
+disassembly before hooking. `docs/PLAN.md` is the original plan: a client-side GameMode it mentions was never built.

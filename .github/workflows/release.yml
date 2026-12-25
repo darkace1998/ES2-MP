@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write        # needed by the release job; the build job only reads
+  contents: read         # the release job alone may write
 
 env:
   # Pinned to the same zig the mod is developed with, and checksummed: the toolchain decides the ABI of
@@ -24,8 +24,16 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pkg.outputs.version }}
+      stamp: ${{ steps.pkg.outputs.stamp }}
+      zip: ${{ steps.pkg.outputs.zip }}
+      pdb: ${{ steps.pkg.outputs.pdb }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Test the logic that needs no game
+        run: scripts/test-logic.sh
 
       - name: Install zig ${{ env.ZIG_VERSION }}
         run: |
@@ -78,12 +86,27 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Runs nothing but gh: the toolchain and the repository's own scripts never see a token that can write.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: ES2-MP-${{ needs.build.outputs.version }}
+          path: dist
+
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-          VER: ${{ steps.pkg.outputs.version }}
-          STAMP: ${{ steps.pkg.outputs.stamp }}
+          GH_REPO: ${{ github.repository }}      # no checkout here for gh to read it from
+          VER: ${{ needs.build.outputs.version }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+          ZIP: ${{ needs.build.outputs.zip }}
+          PDB: ${{ needs.build.outputs.pdb }}
         run: |
           set -euo pipefail
           cat > notes.md <<EOF
@@ -110,5 +133,5 @@ jobs:
           gh release create "v${VER}" \
             --title "v${VER}" \
             --notes-file notes.md \
-            "${{ steps.pkg.outputs.zip }}" \
-            "${{ steps.pkg.outputs.pdb }}"
+            "$ZIP" \
+            "$PDB"

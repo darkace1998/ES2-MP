@@ -30,6 +30,22 @@ Checked against a simulated engine only; not yet run in the game.
   out at a steady rate once the joiner is flying. A mission that advances meanwhile is no longer put back.
 - **A fifth player could connect** and flew around without a slot, in a copy of the host's ship. The game now
   turns them away. A full LAN game is listed as FULL and cannot be picked.
+- **A big pile of loot could drop a player's connection.** Every item was sent in one go; they now go out at a
+  steady rate, so the last pickups of a very large drop appear a few seconds later. The first drop from a
+  restarted host is no longer lost.
+- **Joining could set your own missions back** when the host was not as far as you. A mission you have finished,
+  or taken further than the host, now stays as it is in your save until the host catches up.
+- **A cutscene the host had already skipped could still play for a player who was loading.**
+- **A weapon could keep firing** after a long stall, when the release of the trigger was lost.
+- **A pause menu opened before a session started and closed during it** could leave the game counted as paused.
+- **Less work per frame** with many enemies around, and while waiting for a cutscene to load.
+- **LAN discovery no longer retries every frame** when its port is taken. It tries again every 30 seconds.
+
+### Security
+- **A web page could send commands to the mod's local console.** Such requests are now cut off before anything
+  runs.
+- **Join addresses are checked** before they reach the game's own console, wherever they come from.
+- An oversized ship from a client is refused.
 
 ### Added
 - **Version check.** Both sides compare ES2-MP versions on connect. If they differ, both players get a message

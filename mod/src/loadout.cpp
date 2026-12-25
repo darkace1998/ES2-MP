@@ -95,7 +95,9 @@ static bool g_sentThisSession = false;
 static std::string g_tweakFrom, g_tweakTo;   // provenance test: rewrite the blob before sending
 
 // host-side receive state
-static std::map<int, std::string> g_recvBuf;
+struct ShipReceive { std::string text; int next = 0; };   // next = the piece expected; -1 = refused, wait for a new ship
+static std::map<int, ShipReceive> g_recvBuf;
+static constexpr size_t kMaxShipText = 512 * 1024;       // real ships are 15-25 KB
 // host-side respawn scheduling: a client's ship blob only arrives after its pawn was already spawned,
 // so once it lands we rebuild that player's pawn with the substitution armed.
 struct Respawn { double at = 0; bool armed = false; int tries = 0; };
@@ -676,11 +678,19 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
     std::string payload = body.substr(p2 + 1);
     players::Player* pl = players::ByController(from);
     if (!pl) return true;
-    if (seq == 0) g_recvBuf[pl->id].clear();
-    g_recvBuf[pl->id] += payload;
+    ShipReceive& rx = g_recvBuf[pl->id];
+    if (seq == 0) rx = ShipReceive{};
+    if (seq != rx.next) return true;                     // the rest of a refused ship, or one whose start we never saw
+    if (rx.text.size() + payload.size() > kMaxShipText) {
+        LOGF("[loadout] ship from player %d is over %zu bytes — refused", pl->id, kMaxShipText);
+        rx = ShipReceive{{}, -1};
+        return true;
+    }
+    rx.text += payload;
+    ++rx.next;
     if (seq + 1 >= total) {
-        StashForPlayer(pl->id, g_recvBuf[pl->id]);
-        g_recvBuf[pl->id].clear();
+        StashForPlayer(pl->id, rx.text);
+        rx = ShipReceive{{}, -1};
         coop::SendToClient(from, "SDOK|1");
         if (g_enabled && !g_applied[pl->id]) g_respawn[pl->id] = Respawn{g_hostNow + 0.2, true};
     }

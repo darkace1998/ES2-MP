@@ -80,6 +80,18 @@ static int32_t ObjectItemFlags(int32_t index) {
     char* item = chunk + (size_t)(index % kItemsPerChunk) * es2off::FUObjectItem::__size;
     return UE_FIELD(int32_t, item, es2off::FUObjectItem::Flags);
 }
+ObjectId IdOf(const UObject* o) {
+    if (!IsValidObject(o)) return ObjectId{o, -1, 0};
+    const int32_t index = GetInternalIndex(o);
+    char* item = ObjItemsChunk(index / kItemsPerChunk) + (size_t)(index % kItemsPerChunk) * es2off::FUObjectItem::__size;
+    return ObjectId{o, index, UE_FIELD(int32_t, item, es2off::FUObjectItem::SerialNumber)};
+}
+bool ObjectChanged(ObjectId& last, const UObject* now) {
+    const ObjectId id = IdOf(now);
+    const bool changed = id.ptr != last.ptr || id.index != last.index || (last.serial != 0 && id.serial != last.serial);
+    last = id;
+    return changed;
+}
 void ForEachObject(const std::function<bool(UObject*)>& fn) {
     int32_t n = NumObjects();
     for (int32_t i = 0; i < n; ++i) {

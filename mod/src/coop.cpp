@@ -7,6 +7,7 @@
 // Every mod message starts with '$' so a genuine name change is never swallowed.
 #include "coop.h"
 #include "version.h"
+#include "rules.h"
 #include "players.h"
 #include "console.h"
 #include "steamp2p.h"
@@ -437,15 +438,20 @@ bool OnClientMessage(APlayerController* toPC, const std::string& raw) {
 }
 
 // ---------------------------------------------------------------- pause hooks
-static void H_PushPause() { if (CurrentRole() != Role::None) { static int n = 0; if (n++ < 3) LOGF("[coop] PushPause suppressed (MP)"); return; } o_PushPause(); }
-static void H_PopPause() { if (CurrentRole() != Role::None) return; o_PopPause(); }
+static es2coop::PauseCount g_pauses;      // reset on a world change: a menu that died with its level never pops
+static void H_PushPause() {
+    if (g_pauses.Push(CurrentRole() != Role::None)) { o_PushPause(); return; }
+    static int n = 0;
+    if (n++ < 3) LOGF("[coop] PushPause suppressed (MP)");
+}
+static void H_PopPause() { if (g_pauses.Pop(CurrentRole() != Role::None)) o_PopPause(); }
 
 // ---------------------------------------------------------------- tick
 static double g_speedTickAccum = 0;
 static bool g_helloSent = false;
 static bool g_sawLocalPC = false;
 static int  g_helloTries = 0;
-static UWorld* g_lastWorld = nullptr;
+static ObjectId g_lastWorld;
 static double g_helloAccum = 0;
 
 // The host's own slot. players.cpp labels a local slot "host" (it cannot see Steam), which also meant the
@@ -461,6 +467,8 @@ static void OnRoleChanged(Role r) {
     players::Reset();
     g_remoteNames.clear();
     loadout::ResetSession();
+    loot::Reset();
+    if (r == Role::Client) world_state::OnJoining();
     combat::OnWorldChanged();      // per-player aim/lock/target state is per session too (slots get reused)
     respawn::Reset();
     g_helloSent = false; g_welcomed = false; g_helloAccum = 0; g_sawLocalPC = false; g_helloTries = 0;
@@ -525,9 +533,10 @@ static void Tick(float dt) {
     g_now += dt;
     UWorld* w = GetWorld();
     Role r = CurrentRole();
-    if (w != g_lastWorld) {
+    if (ObjectChanged(g_lastWorld, (UObject*)w)) {
         // A map load invalidates every actor pointer we hold (and single-player loads fire PostLogin too).
-        g_lastWorld = w;
+        g_pauses.Reset();
+        loot::Reset();
         players::Reset();
         g_remoteNames.clear();
         ResetGuidLookup();
@@ -567,6 +576,7 @@ static void Tick(float dt) {
         combat::Tick(dt, true);
         loadout::HostTick(dt);
         world_state::Tick(dt, true);
+        loot::HostTick(dt);
         respawn::Tick(dt, true);
     } else if (r == Role::Client) {
         // The first HELLO can be dropped if it beats the connection into steady state; retry until acknowledged.

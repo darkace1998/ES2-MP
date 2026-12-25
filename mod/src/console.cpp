@@ -1,5 +1,6 @@
 #include "console.h"
 #include "log.h"
+#include "rules.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -121,11 +122,13 @@ void PumpGameThread(float dt) {
 }
 
 // ---------------------------------------------------------------- TCP server
+static constexpr size_t kMaxLine = 64 * 1024;
 static void ClientThread(SOCKET s) {
     std::string buf;
     char tmp[4096];
     std::string banner = es2coop::Format("ES2Coop console (pid %lu). Type 'help'. Responses end with a line '<<END>>'.\n<<END>>\n", GetCurrentProcessId());
     send(s, banner.c_str(), (int)banner.size(), 0);
+    bool first = true;
     for (;;) {
         int n = recv(s, tmp, sizeof tmp, 0);
         if (n <= 0) break;
@@ -135,6 +138,8 @@ static void ClientThread(SOCKET s) {
             std::string line = buf.substr(0, pos);
             buf.erase(0, pos + 1);
             if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (first && es2coop::LooksLikeHttp(line)) { LOGF("console: refused an HTTP request (a web page?)"); closesocket(s); return; }
+            first = false;
             if (line.empty()) continue;
             if (line == "quit" || line == "exit") { closesocket(s); return; }
             std::string out = Dispatch(line);
@@ -143,6 +148,7 @@ static void ClientThread(SOCKET s) {
             const char* p = out.c_str(); int left = (int)out.size();
             while (left > 0) { int w = send(s, p, left, 0); if (w <= 0) { closesocket(s); return; } p += w; left -= w; }
         }
+        if (buf.size() > kMaxLine) { LOGF("console: line longer than %zu bytes, connection closed", kMaxLine); break; }
     }
     closesocket(s);
 }

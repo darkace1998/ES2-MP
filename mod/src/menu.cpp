@@ -16,6 +16,7 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
 #include "ue.h"
 #include <windows.h>
 #include <string>
@@ -24,6 +25,8 @@
 
 using namespace ue;
 using es2coop::Format;
+using es2coop::IsValidConnectAddr;
+using es2coop::LooksLikeConnectAddr;
 
 namespace menu {
 
@@ -324,15 +327,6 @@ static std::vector<std::string> TokenizeCmdline(const std::string& s) {
 }
 
 // "steam.<id>:<port>", or a bare "<ip>:<port>".
-static bool LooksLikeConnectAddr(const std::string& t) {
-    if (t.rfind("steam.", 0) == 0) return t.find(':') != std::string::npos;
-    size_t c = t.rfind(':');
-    if (c == std::string::npos || c == 0 || c + 1 >= t.size()) return false;
-    if (t.find('.') == std::string::npos || t.find('.') > c) return false;
-    for (size_t i = 0; i < c; ++i) if (!isdigit((unsigned char)t[i]) && t[i] != '.') return false;
-    for (size_t i = c + 1; i < t.size(); ++i) if (!isdigit((unsigned char)t[i])) return false;
-    return true;
-}
 
 // Find the address a Steam invite launched us with.
 //
@@ -349,7 +343,11 @@ static void CheckInviteCommandLine() {
     const std::vector<std::string> toks = TokenizeCmdline(s8);
     std::string addr;
     for (size_t i = 1; i + 1 < toks.size(); ++i)
-        if (toks[i] == "+connect") { addr = toks[i + 1]; break; }
+        if (toks[i] == "+connect") {
+            addr = toks[i + 1];
+            if (!IsValidConnectAddr(addr)) { LOGF("[menu] the address after +connect is not valid — ignored"); return; }
+            break;
+        }
     if (addr.empty())                                     // start at 1: never look at the exe path
         for (size_t i = 1; i < toks.size(); ++i)
             if (LooksLikeConnectAddr(toks[i])) { addr = toks[i]; break; }
@@ -459,6 +457,7 @@ static void ArmJoin(const std::string& addr, const char* why) {
 }
 
 static void OnSlotClicked(int i) {
+    if (i < 0 || i >= players::kMaxPlayers) return;      // `menu slot <n>` passes whatever was typed
     if (!LobbyVisible()) {                               // a LAN game row
         auto hosts = lan::Hosts();
         if (i < (int)hosts.size() && hosts[i].Full()) LOGF("[menu] LAN game '%s' is full (%d/%d)", hosts[i].name.c_str(), hosts[i].players, hosts[i].maxPlayers);
@@ -578,10 +577,10 @@ void Tick(float dt) {
             std::string addr;
             const std::vector<std::string> toks = TokenizeCmdline(req);
             for (size_t i = 0; i < toks.size(); ++i) {
-                if (toks[i] == "+connect" && i + 1 < toks.size()) { addr = toks[i + 1]; break; }
+                if (toks[i] == "+connect" && i + 1 < toks.size()) { if (IsValidConnectAddr(toks[i + 1])) addr = toks[i + 1]; break; }
                 if (LooksLikeConnectAddr(toks[i])) { addr = toks[i]; break; }
             }
-            if (addr.empty()) LOGF("[menu] Steam join request '%s' carries no address — ignored", req.c_str());
+            if (addr.empty()) LOGF("[menu] Steam join request '%s' carries no valid address — ignored", req.c_str());
             else if (role != coop::Role::None)
                 LOGF("[menu] Steam join request for %s ignored: already in a session as %s — leave it first",
                      addr.c_str(), role == coop::Role::Host ? "host" : "client");

@@ -5,9 +5,11 @@ on Linux/Proton. Host-authoritative listen server using the engine's native acto
 delivered as a `dwmapi.dll` proxy compiled from Linux with zig. Focus is **2-player**, architected for **4**.
 
 ## Status
-2 players in one shared location: host + client, both ships spawned server-side and mutually
-visible; host's NPCs/turrets replicate to the client; a client→host ship-transform channel runs at 20 Hz.
-See `docs/PLAN.md` (phases) and `docs/NOTES.md` (findings).
+Two players play together end to end: flying, combat, loot, missions, dialog, cutscenes, death and respawn, and
+jumps between locations, over LAN or Steam. The code allows four; three or four at once have not been tried.
+Docking takes a player out of the session and brings them back afterwards.
+See `CHANGELOG.md` for what changed, `docs/NOTES.md` for findings and what is still open, `docs/PLAN.md` for the
+original phases.
 
 ## Quick start
 ```
@@ -18,6 +20,7 @@ python3 scripts/console.py 27100 status    # talk to the host
 python3 scripts/console.py 27101 status    # talk to the client
 scripts/screenshot.sh test # capture both windows -> run/shots/
 scripts/kill.sh           # stop all game instances
+scripts/test-logic.sh     # the tests that need no game
 ```
 Requires: the game installed via Steam, Proton Experimental, `zig` at `~/.local/opt/zig/zig`,
 and llvm tools (`llvm-pdbutil`, `llvm-undname`). The game's PDB (shipped next to the exe) drives

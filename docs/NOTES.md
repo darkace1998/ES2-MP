@@ -1252,3 +1252,33 @@ A live `MT` removes the same task from a waiting snapshot, which would otherwise
 
 `world` counts `snapshot=`. A save with 300 records takes about 5 s after the joiner starts flying; the host
 logs `queued ... for joiner` and then `queued message(s) sent`.
+
+## The rest of the audit (2026-12-25) -- NOT yet run live
+
+Findings 9 to 15 and the "Low" list. The decisions that need no engine are in `mod/src/rules.h`, tested by
+`mod/test/rules_test.cpp`; the rest was checked with the real sources against a fake engine and, for the console
+and LAN discovery, real sockets on Linux.
+
+- **Loot** goes through a line per player, paced like the join snapshot (`es2coop::Pacer`, now used by both).
+  A line holds 2000 messages; beyond that whole drops are skipped and counted (`loot`: `queueFull`). The host
+  logs `[loot] largest item so far: N bytes in M messages`: real sizes have never been measured.
+- **Missions.** On its first word about a task the client compares it with its own record. If its own is further
+  (finished, or a later stage or progress), that task is left alone until the host has caught up; after that it
+  follows the host in both directions, so a mission that fails or restarts in the session does so for everyone.
+  While a task is held back the two HUDs can show different objectives. `world` counts it as `kept ours`.
+- **World changes** are told apart by address, array index and serial number (`ue::ObjectChanged`). UE hands out
+  the serial only when something first takes a weak pointer, so 0 turning into a number is not a new world.
+- **Pause.** `PauseCount` lets a pop through in a session only when its push went through before the session. Both
+  counts are dropped on a world change, because what ES2 does with its own counter there is not known.
+- **Console.** The connection is closed when its first line is an HTTP request line, which covers a page's POST
+  and a WebSocket. Any program on the same machine can still use the console.
+- **Component lookups** remember, per actor class, the property offsets whose declared class can hold the wanted
+  component. An offset that is empty now is still looked at next time.
+
+To check live, besides `verify.py --travel`:
+- kill something that drops a lot, and compare `loot items` on both sides; read the largest-item line;
+- join a host whose save is behind: `missions` on the client must keep its own state, and `world` must count it;
+- open the pause menu, host from it, close it: the game must run, also after going back to single player;
+- skip a cutscene on the host while the client is still loading it;
+- damage a few enemies with the client: bars, aim and locks still depend on the component lookups;
+- `goto` from the client's console still takes both along.

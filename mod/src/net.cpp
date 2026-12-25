@@ -6,6 +6,7 @@
 #include "coop.h"
 #include "loadout.h"
 #include "travel.h"
+#include "rules.h"
 #include "steamp2p.h"
 #include "players.h"
 #include <windows.h>
@@ -222,7 +223,10 @@ static void CmdListen(const console::Args& a, std::string& out) {
 static void CmdConnect(const console::Args& a, std::string& out) {
     if (a.size() < 2) { out = "usage: connect <ip[:port]>\n"; return; }
     std::string addr = a[1];
-    if (addr.find(':') == std::string::npos && addr.rfind("steam.", 0) != 0) addr += ":7777";
+    // Every way in ends here (console, LAN row, Steam connect string), and the address goes into a console line.
+    if (!es2coop::IsValidConnectAddr(addr)) { out = "not a valid address: expected ip[:port], a host name, or steam.<id>:<port>\n"; return; }
+    const bool hasPort = addr[0] == '[' ? addr.back() != ']' : addr.find(':') != std::string::npos;
+    if (!hasPort && addr.rfind("steam.", 0) != 0) addr += ":7777";
     // The address decides the driver for THIS connection only. Persisting it left a former Steam joiner
     // on SteamNetDriver for a later LAN `listen`, and opened its P2P accept gate as if it were hosting.
     ApplyNetDriverMode(addr.rfind("steam.", 0) == 0 ? "steam" : "ip", out, /*persist=*/false);

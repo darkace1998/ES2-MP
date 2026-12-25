@@ -18,8 +18,10 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
 #include <windows.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <cstdlib>
@@ -81,14 +83,9 @@ struct JoinSnapshot {
     APlayerController* pc;
     std::vector<std::string> msgs;
     size_t next = 0;
-    double budget = 0;                 // messages that may go out now
-    uint64_t seenRx = 0;               // the player's transform count, and when it last moved
-    double seenAt = 0;
+    es2coop::Pacer pace;
 };
 static std::vector<JoinSnapshot> g_joinQueue;
-static constexpr double kSnapshotRate = 60.0;      // messages per second, per joiner
-static constexpr double kSnapshotBurst = 8.0;      // at most this many in one tick, after a hitch
-static constexpr double kSnapshotSilence = 0.5;    // s without a transform: stop until they resume
 static uint64_t g_snapshotSent = 0;
 
 // Client ops replayed on the tick instead of in the receive path (see OnClientOp).
@@ -275,6 +272,9 @@ static void H_UpdateTaskInPlayerData(void* task, bool a, bool b) {
 }
 
 // Client: write the mirrored values into our own UPlayerData record for that task.
+static std::set<std::string> g_following;     // client: tasks whose record here has met the host's
+static uint64_t g_taskKept = 0;
+void OnJoining() { g_following.clear(); }      // solo play since the last session may have moved them on
 static bool ApplyTask(const std::string& body) {
     // MT|<taskId>|<state>|<stage>|<progress>|<locationId>|<stationId>
     // Split by hand: a `%[^|]` scanset fails on an EMPTY field, and an empty location (common) then
@@ -297,6 +297,16 @@ static bool ApplyTask(const std::string& body) {
         // is parked and re-applied once the record exists.
         RequestRecord(id, body);
         return true;
+    }
+    // The host's save may be behind this player's. Its first word on a task must not take progress away;
+    // that task stays as it is here until the host has caught up, and follows from then on -- backwards too,
+    // since from there on it is this session's own mission failing or restarting.
+    if (!g_following.count(id)) {
+        const es2coop::TaskProgress own{UE_FIELD(uint8_t, rec, es2off::FTaskSaveGameData::TaskState),
+                                        UE_FIELD(int32_t, rec, es2off::FTaskSaveGameData::Stage),
+                                        UE_FIELD(int32_t, rec, es2off::FTaskSaveGameData::Progress)};
+        if (es2coop::IsAhead(own, es2coop::TaskProgress{state, stage, progress})) { ++g_taskKept; return true; }
+        g_following.insert(id);
     }
     g_applying = true;
     UE_FIELD(uint8_t, rec, es2off::FTaskSaveGameData::TaskState) = (uint8_t)state;
@@ -507,11 +517,8 @@ static void DrainJoinQueue(float dt) {
         // The joiner may be gone again before its snapshot is through (docking rejoins are quick).
         players::Player* pl = IsValidObject((UObject*)q.pc) ? players::ByController(q.pc) : nullptr;
         if (!pl) { it = g_joinQueue.erase(it); continue; }
-        if (pl->rxPackets != q.seenRx) { q.seenRx = pl->rxPackets; q.seenAt = g_wsNow; }
-        if (!q.seenRx || g_wsNow - q.seenAt > kSnapshotSilence) { q.budget = 0; ++it; continue; }
-        q.budget += dt * kSnapshotRate;
-        if (q.budget > kSnapshotBurst) q.budget = kSnapshotBurst;
-        for (; q.budget >= 1.0 && q.next < q.msgs.size(); q.budget -= 1.0, ++q.next) { coop::SendToClient(q.pc, q.msgs[q.next]); ++g_snapshotSent; }
+        q.pace.Tick(dt, g_wsNow, pl->rxPackets);
+        for (; q.pace.Ready() && q.next < q.msgs.size(); q.pace.Spend(), ++q.next) { coop::SendToClient(q.pc, q.msgs[q.next]); ++g_snapshotSent; }
         if (q.next < q.msgs.size()) { ++it; continue; }
         LOGF("[world] %d queued message(s) sent to %s", (int)q.msgs.size(), GetName((UObject*)q.pc).c_str());
         it = g_joinQueue.erase(it);
@@ -608,10 +615,10 @@ static void CmdWorld(const console::Args& a, std::string& out) {
     }
     if (a.size() > 1 && a[1] == "refresh")  { Rva<std::remove_pointer_t<Fn_RefreshIndicators>>(es2rva::UMapLib_RefreshMissionAndWaypointIndicators)(); out += "indicators refreshed\n"; }
     // (XP is SENT by attribution.cpp -- see `attribution` for that counter; only the apply side is here.)
-    out += Format("missions=%d dialog=%d xp=%d | sent: tasks=%llu dialog=%llu snapshot=%llu | applied: tasks=%llu dialog=%llu xp=%.1f\n",
+    out += Format("missions=%d dialog=%d xp=%d | sent: tasks=%llu dialog=%llu snapshot=%llu | applied: tasks=%llu dialog=%llu xp=%.1f | kept ours=%llu\n",
                   (int)g_syncMissions, (int)g_syncDialog, (int)g_syncXP,
                   (unsigned long long)g_taskSent, (unsigned long long)g_dlgSent, (unsigned long long)g_snapshotSent,
-                  (unsigned long long)g_taskApplied, (unsigned long long)g_dlgApplied, g_xpApplied);
+                  (unsigned long long)g_taskApplied, (unsigned long long)g_dlgApplied, g_xpApplied, (unsigned long long)g_taskKept);
     out += Format("rewards=%d logItems=%d | sent=%llu applied=%llu\n", (int)g_syncRewards, (int)g_logItems,
                   (unsigned long long)g_rewardSent, (unsigned long long)g_rewardApplied);
     if (UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)())
@@ -745,6 +752,7 @@ static uint64_t g_csForwarded = 0, g_csMirrored = 0, g_csMirrorFailed = 0, g_csE
 static std::string g_csLastSent; static double g_csLastSentAt = -100;
 struct PendingCutscene { std::string name; bool play; double until; };
 static std::vector<PendingCutscene> g_csPending;     // client
+static double g_csNextTry = 0;                       // client: looking for the level scans every object
 // Host: the cutscene we forwarded, watched until its sequence stops -- by finishing or by a skip. Neither
 // path reliably calls NotifyCutsceneFinished (measured: GoToEndAndStop on the host's player did not), so
 // the end is read off the sequence player itself.
@@ -788,7 +796,8 @@ static void WatchHostCutscene() {
 // Client, on the tick (PlayCutscene is a Blueprint graph): start or end our own copy. The level may still
 // be streaming in when the start arrives, so a start keeps trying for a few seconds.
 static void DrainCutscenes() {
-    if (g_csPending.empty()) return;
+    if (g_csPending.empty() || g_wsNow < g_csNextTry) return;
+    g_csNextTry = g_wsNow + 0.25;
     std::vector<PendingCutscene> keep;
     for (auto& p : g_csPending) {
         UObject* script = FindCutsceneScript(p.name);
@@ -821,7 +830,11 @@ static void DrainCutscenes() {
 static void ResetCutscenes() { g_csPending.clear(); g_csHostRunning.clear(); }
 
 static bool ApplyCutscene(const std::string& body, bool play) {
-    if (body.empty() || g_csPending.size() >= 16) return true;
+    if (body.empty()) return true;
+    // Over on the host before our copy of the level arrived: a start still waiting for it must not play now.
+    if (!play) std::erase_if(g_csPending, [&](const PendingCutscene& p) { return p.play && p.name == body; });
+    if (g_csPending.size() >= 16) return true;
+    g_csNextTry = 0;
     g_csPending.push_back(PendingCutscene{body, play, g_wsNow + 10.0});
     return true;
 }

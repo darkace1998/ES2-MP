@@ -19,6 +19,7 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
 #include <windows.h>
 #include <cstdlib>
 
@@ -65,6 +66,7 @@ static double g_now = 0;
 static double g_relistenAt = 0;
 static double g_saveLoadUntil = 0;        // host: a save load was just requested (see OnSaveLoad)
 static constexpr double kSaveLoadWindow = 30.0;
+static std::string g_jumpRequest;       // host: the location a client asked for, taken on the next tick
 static std::string g_hostAddr;            // client: where to reconnect after the host jumps
 static double g_reconnectAt = 0;
 static int g_reconnectTries = 0;
@@ -162,7 +164,11 @@ bool OnClientOp(const std::string& op, const std::string& body) {
     return true;
 }
 
-void SetHostAddress(const std::string& addr) { g_hostAddr = addr; LOGF("[travel] host address remembered: %s", addr.c_str()); }
+void SetHostAddress(const std::string& addr) {
+    if (!es2coop::IsValidConnectAddr(addr)) { LOGF("[travel] not a valid host address, ignored"); return; }   // reconnects put it in a console line
+    g_hostAddr = addr;
+    LOGF("[travel] host address remembered: %s", addr.c_str());
+}
 void OnSaveLoad() { g_saveLoadUntil = g_now + kSaveLoadWindow; }
 void SetListenPort(int port) { g_listenPort = port; }
 int  ListenPort() { return g_listenPort; }
@@ -170,6 +176,11 @@ int  ListenPort() { return g_listenPort; }
 // Driven from the coop tick on both sides.
 void Tick(float dt, bool isHost) {
     g_now += dt;
+    if (!g_jumpRequest.empty()) {
+        std::string loc;
+        loc.swap(g_jumpRequest);
+        if (isHost) DoChangeLocation(loc);
+    }
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
     std::string world = WorldName(w);
@@ -284,7 +295,7 @@ void Tick(float dt, bool isHost) {
 bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
     if (op != "JUMPREQ") return false;
     LOGF("[travel] player requested a jump to %s", body.c_str());
-    DoChangeLocation(body);
+    g_jumpRequest = body;                                   // a location change is far too much for the net receive path
     return true;
 }
 

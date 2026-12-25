@@ -50,13 +50,37 @@ static APlayerController* LocalPC() { return GetFirstLocalPlayerController(GetWo
 
 // AActor::OwnedComponents is a TSet (not a TArray), so instead we resolve the component through the
 // actor's own reflected ObjectProperties, which is both simpler and stable across Blueprint layouts.
+//
+// Listing a class's properties builds a string for every one of them, and this runs for every NPC several
+// times a second, so the offsets that can hold a `want` are remembered per actor class. Offsets, not the
+// component found: one that is empty now may be filled later. Cleared on a world change; the class name
+// catches an address that was recycled within a world.
+struct ComponentSlots { bool known = false; FName cls; std::vector<int32_t> offsets; };
+static std::map<std::pair<UClass*, UClass*>, ComponentSlots> g_componentSlots;
+
+static const std::vector<int32_t>& SlotsFor(AActor* actor, UClass* want) {
+    UClass* cls = GetClass((UObject*)actor);
+    const FName name = GetFName((UObject*)cls);
+    ComponentSlots& s = g_componentSlots[{cls, want}];
+    if (s.known && s.cls == name) return s.offsets;
+    s.known = true;
+    s.cls = name;
+    s.offsets.clear();
+    for (auto& p : GetProperties((UStruct*)cls, true)) {
+        if (p.TypeName != "ObjectProperty") continue;
+        // Declared as something unrelated: it can never hold one.
+        UClass* decl = p.Prop ? UE_FIELD(UClass*, p.Prop, es2off::FObjectPropertyBase::PropertyClass) : nullptr;
+        if (decl && !IsChildOf((UStruct*)decl, (UStruct*)want) && !IsChildOf((UStruct*)want, (UStruct*)decl)) continue;
+        s.offsets.push_back(p.Offset);
+    }
+    return s.offsets;
+}
 static UObject* FindComponentOfClass(AActor* actor, const char* className) {
     if (!actor) return nullptr;
     UClass* want = FindClass(className);
     if (!want) return nullptr;
-    for (auto& p : GetProperties((UStruct*)GetClass((UObject*)actor), true)) {
-        if (p.TypeName != "ObjectProperty") continue;
-        UObject* v = UE_FIELD(UObject*, actor, p.Offset);
+    for (int32_t off : SlotsFor(actor, want)) {
+        UObject* v = UE_FIELD(UObject*, actor, off);
         if (v && IsValidObject(v) && IsA(v, want)) return v;
     }
     return nullptr;
@@ -343,7 +367,13 @@ static std::vector<PendingNpcFire> g_pendingNpcFire;
 static bool ApplyNpcFire(const std::string& body) {
     unsigned long long guid = 0; int cat = 0, down = 0;
     if (sscanf(body.c_str(), "%llu|%d|%d", &guid, &cat, &down) != 3) return true;
-    if (g_pendingNpcFire.size() < 256) g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, down != 0});
+    if (down) { if (g_pendingNpcFire.size() < 256) g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, true}); return true; }
+    // A release is never dropped, or the weapon fires on. With the queue full it takes over the last entry for
+    // the same weapon.
+    if (g_pendingNpcFire.size() >= 256)
+        for (auto it = g_pendingNpcFire.rbegin(); it != g_pendingNpcFire.rend(); ++it)
+            if (it->guid == guid && it->cat == cat) { it->down = false; return true; }
+    g_pendingNpcFire.push_back(PendingNpcFire{guid, cat, false});
     return true;
 }
 
@@ -410,9 +440,8 @@ static void ForEachWeaponComponent(AActor* pawn, const std::function<void(UObjec
     if (!pawn || !IsValidObject((UObject*)pawn)) return;
     UClass* want = FindClass("WeaponComponent");
     if (!want) return;
-    for (auto& p : GetProperties((UStruct*)GetClass((UObject*)pawn), true)) {
-        if (p.TypeName != "ObjectProperty") continue;
-        UObject* v = UE_FIELD(UObject*, pawn, p.Offset);
+    for (int32_t off : std::vector<int32_t>(SlotsFor(pawn, want))) {     // a copy: fn may look up another class
+        UObject* v = UE_FIELD(UObject*, pawn, off);
         if (v && IsValidObject(v) && IsA(v, want)) fn(v);
     }
 }
@@ -1586,7 +1615,14 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
         if (sscanf(body.c_str(), "%d|%d", &which, &down) != 2) return true;
         // Pressing the trigger fires the weapon (projectile spawns, muzzle FX, Blueprint events), so it
         // happens on the tick, not here inside the net receive path. Order is kept.
-        if (g_pendingHostFire.size() < 64) g_pendingHostFire.push_back(PendingHostFire{from, which, down != 0});
+        which = which ? 1 : 0;
+        // A press can be dropped when the queue is full; a release cannot, or the weapon fires on.
+        if (g_pendingHostFire.size() >= 64) {
+            if (down) return true;
+            for (auto it = g_pendingHostFire.rbegin(); it != g_pendingHostFire.rend(); ++it)
+                if (it->pc == from && it->which == which) { it->down = false; return true; }
+        }
+        g_pendingHostFire.push_back(PendingHostFire{from, which, down != 0});
         return true;
     }
     return false;
@@ -1645,6 +1681,8 @@ void OnWorldChanged() {
     g_dmgQueue.clear(); g_pendingDmg.clear(); g_pendingDeaths.clear();
     g_dying.clear(); g_dyingSince.clear();
     g_pendingNpcFire.clear(); g_pendingHostFire.clear();
+    g_triggerDown[0] = g_triggerDown[1] = false; g_firingNow = false;   // held across a jump, its release never came
+    g_componentSlots.clear();
     g_explosionClass = nullptr; g_explosionSearched = false;   // classes are per-world-load in practice
     // The bodies themselves are gone with the old world; just forget them (restoring would dereference
     // freed actors, and the fresh world's proxies get converted again on sight).

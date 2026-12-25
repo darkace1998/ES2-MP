@@ -144,7 +144,7 @@ static void CmdGuard(const console::Args& a, std::string& out) {
     if (!g_blockResolved) ResolveBlockClasses();
     out += Format("guard=%s verbose=%d (client-side gameplay spawns of these bases are blocked)\n", g_guard ? "ON" : "off", (int)g_guardVerbose);
     for (size_t i = 0; i < g_blockBases.size(); ++i) {
-        UClass* c = i < g_blockClasses.size() ? g_blockClasses[i] : nullptr;
+        UClass* c = FindClass(g_blockBases[i]);        // g_blockClasses skips the unresolved ones, so its indexes differ
         out += Format("  %-24s %s\n", g_blockBases[i].c_str(), c ? GetPathName((UObject*)c).c_str() : "(unresolved)");
     }
 }

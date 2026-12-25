@@ -22,9 +22,12 @@
 #include "console.h"
 #include "log.h"
 #include "hooks.h"
+#include "rules.h"
+#include "text_chunks.h"
 #include <windows.h>
 #include <cstdlib>
 #include <cstdio>
+#include <deque>
 #include <map>
 #include <vector>
 
@@ -108,24 +111,56 @@ static UObject* ItemFromStateText(const std::string& text) {
 static constexpr size_t kChunk = 480;
 static uint32_t g_dropSeq = 0;
 
+// Every message is a reliable bunch, and a big kill drops many items at once, each of them several chunks:
+// sent in one frame they can pass the 256 in flight that make UE drop the connection. So each player has a
+// line, paced like the join snapshot (es2coop::Pacer).
+struct Line { APlayerController* pc = nullptr; es2coop::Pacer pace; std::deque<std::string> msgs; };
+static Line g_lines[players::kMaxPlayers];
+static constexpr size_t kMaxQueued = 2000;     // per player, over half a minute's worth; beyond it whole drops are skipped
+static uint64_t g_queueFull = 0;
+static size_t g_largestState = 0;
+static double g_now = 0;
+
+static void Queue(const std::vector<std::string>& msgs) {
+    for (auto* p : players::All()) {
+        if (p->local || !p->pc) continue;
+        Line& l = g_lines[p->id];
+        if (l.pc != p->pc) { l = Line{}; l.pc = p->pc; }
+        if (l.msgs.size() + msgs.size() > kMaxQueued) {      // never part of a drop
+            if (g_queueFull++ == 0) LOGF("[loot] player %d has %zu messages waiting — skipping drops until they are through", p->id, l.msgs.size());
+            continue;
+        }
+        l.msgs.insert(l.msgs.end(), msgs.begin(), msgs.end());
+    }
+}
+
+void HostTick(float dt) {
+    g_now += dt;
+    for (int id = 0; id < players::kMaxPlayers; ++id) {
+        Line& l = g_lines[id];
+        if (!l.pc) continue;
+        players::Player* p = players::ById(id);
+        if (!p || p->pc != l.pc) { l = Line{}; continue; }   // gone, or the slot has a new owner
+        l.pace.Tick(dt, g_now, p->rxPackets);
+        for (; l.pace.Ready() && !l.msgs.empty(); l.pace.Spend()) { coop::SendToClient(l.pc, l.msgs.front()); l.msgs.pop_front(); }
+    }
+}
+
 static void SendState(const std::string& state, const FVector& loc) {
     const uint32_t drop = ++g_dropSeq;
-    std::vector<std::string> chunks;
-    for (size_t off = 0; off < state.size(); ) {
-        size_t n = state.size() - off;
-        if (n > kChunk) n = kChunk;
-        // never cut inside a UTF-8 sequence: each chunk is re-decoded on both sides
-        if (off + n < state.size())
-            while (n > 1 && ((unsigned char)state[off + n] & 0xC0) == 0x80) --n;
-        chunks.push_back(state.substr(off, n));
-        off += n;
-    }
+    std::vector<std::string> msgs;
+    const std::vector<std::string> chunks = es2coop::SplitUtf8(state, kChunk);
     for (size_t i = 0; i < chunks.size(); ++i)
-        coop::SendToAllClients(Format("LOOTS|%u|%zu|%zu|%.1f|%.1f|%.1f|", drop, i, chunks.size(), loc.X, loc.Y, loc.Z) + chunks[i]);
+        msgs.push_back(Format("LOOTS|%u|%zu|%zu|%.1f|%.1f|%.1f|", drop, i, chunks.size(), loc.X, loc.Y, loc.Z) + chunks[i]);
+    if (state.size() > g_largestState) {
+        g_largestState = state.size();
+        LOGF("[loot] largest item so far: %zu bytes in %zu messages", state.size(), chunks.size());
+    }
+    Queue(msgs);
 }
 
 static void SendTemplate(const std::string& tid, int level, int amount, const FVector& loc) {
-    coop::SendToAllClients(Format("LOOT|%s|%d|%d|%.1f|%.1f|%.1f", tid.c_str(), level, amount, loc.X, loc.Y, loc.Z));
+    Queue({Format("LOOT|%s|%d|%d|%.1f|%.1f|%.1f", tid.c_str(), level, amount, loc.X, loc.Y, loc.Z)});
 }
 
 // ---------------------------------------------------------------- helpers
@@ -216,6 +251,7 @@ static bool ReceiveStateChunk(const std::string& body) {
     }
     if (g_partial.size() > 64) g_partial.clear();             // a drop that never completed: do not grow forever
     PartialDrop& d = g_partial[drop];
+    if (seq == 0) d = PartialDrop{};                          // a restarted host counts from 1 again
     if (seq != d.next) { g_partial.erase(drop); return true; } // the channel is reliable+ordered; anything else is a restart
     d.text += body.substr(pos);
     ++d.next;
@@ -223,6 +259,13 @@ static bool ReceiveStateChunk(const std::string& body) {
     if (g_pending.size() < 256) g_pending.push_back(PendingDrop{std::string(), 0, 1, FVector{x, y, z}, std::move(d.text)});
     g_partial.erase(drop);
     return true;
+}
+
+// New world or new session: what was on its way belonged to the old one.
+void Reset() {
+    g_partial.clear();
+    g_pending.clear();
+    for (Line& l : g_lines) l = Line{};
 }
 
 bool OnClientOp(const std::string& op, const std::string& body) {
@@ -329,10 +372,14 @@ static void CmdLoot(const console::Args& a, std::string& out) {
     }
     UClass* c = FindClass("/Script/ES2.PickupBase");
     int n = c ? (int)GetAllActorsOfClass(GetWorld(), c).size() : -1;
-    out += Format("loot mirroring=%d sendState=%d | sent=%llu (exact %llu) applied=%llu (exact %llu) stateFailed=%llu skipped=%llu | pickups in this world: %d\n",
+    out += Format("loot mirroring=%d sendState=%d | sent=%llu (exact %llu) applied=%llu (exact %llu) stateFailed=%llu skipped=%llu | pickups in this world: %d\n"
+                  "  largest item=%zu bytes queueFull=%llu waiting=",
                   (int)g_enabled, (int)g_sendState, (unsigned long long)g_sent, (unsigned long long)g_sentState,
                   (unsigned long long)g_applied, (unsigned long long)g_appliedState, (unsigned long long)g_stateFailed,
-                  (unsigned long long)g_skipped, n);
+                  (unsigned long long)g_skipped, n, g_largestState, (unsigned long long)g_queueFull);
+    size_t waiting = 0;
+    for (const Line& l : g_lines) waiting += l.msgs.size();
+    out += Format("%zu\n", waiting);
 }
 
 void Register() {

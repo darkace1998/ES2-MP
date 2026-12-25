@@ -11,6 +11,7 @@ import subprocess, sys, os, re, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST, CLIENT = '27100', '27101'
 results = []
+skipped = []      # checks that found nothing to measure this run
 
 def con(port, cmd, t=120):
     try:
@@ -23,6 +24,10 @@ def check(name, ok, detail=''):
     results.append((name, ok, detail))
     print(f'{"PASS" if ok else "FAIL"}  {name}' + (f'   [{detail}]' if detail else ''))
     return ok
+
+def skip(text):
+    skipped.append(text)
+    print(f'INFO  {text}')
 
 def main():
     do_travel = '--travel' in sys.argv
@@ -217,7 +222,7 @@ def main():
         check("client's target lock reaches the host", hg == cg,
               f'host guid={hg} client guid={cg} at {d:.0f} u')
     else:
-        print(f'INFO  target lock: client guid={cg} host guid={hg}'
+        skip(f'target lock: client guid={cg} host guid={hg}'
               + (f' — target {d:.0f} u away, beyond a realistic lock' if d else ' — nothing in lock range here'))
 
     # A weapon swap must move UWeaponComponent::EquippedSlotIndex on the client...
@@ -289,7 +294,7 @@ def main():
               (shown1 - shown0) == (sent1 - sent0),
               f'host forwarded {sent1 - sent0}, client drew {shown1 - shown0}')
     else:
-        print('INFO  damage numbers: the client landed no hits this run — not exercised')
+        skip('damage numbers: the client landed no hits this run — not exercised')
 
     # The destruction explosion is a host-local actor (BP_Explosion_Base_C has RemoteRole ROLE_None), so
     # it never replicates -- the client has to spawn its own or the enemy just blinks out.
@@ -312,7 +317,7 @@ def main():
               f'client was told of {rx} deaths and played {dp}, lost {lost}'
               f' (host killed {ds} in total; the rest were never replicated to it)')
     else:
-        print(f'INFO  destruction explosion: client was told of no deaths this run (host killed {ds}) — not exercised')
+        skip(f'destruction explosion: client was told of no deaths this run (host killed {ds}) — not exercised')
 
     rs = con(HOST, 'respawn')
     check('co-op death handling armed', 'respawn=1' in rs and 'vetoGameOverPawn=1' in rs, rs.strip().split('\n')[0][:90])
@@ -380,7 +385,7 @@ def main():
         else:
             check("a client's kill pays the client, not the host", False, 'could not read UPlayerData xp')
     else:
-        print('INFO  XP attribution: no NPC with an XP component in this location — not exercised'
+        skip('XP attribution: no NPC with an XP component in this location — not exercised'
               + f' (npc={bool(npc)} xpcomp={bool(xpc)} clientPawn={bool(cpawn)} clientPC={bool(cpc)})')
 
     # Unreplicated level actors (ES2's plant enemies, proximity mines, props) are loaded independently by
@@ -418,9 +423,9 @@ def main():
             check("a joining client keeps its own ship condition", abs(float(hm.group(1)) - sent_hull) < 0.02,
                   f'client sent hull={sent_hull:.3f}, its ship on the host has {float(hm.group(1)):.3f}')
         else:
-            print('INFO  ship condition: host has no hull reading for the joiner — not exercised')
+            skip('ship condition: host has no hull reading for the joiner — not exercised')
     else:
-        print('INFO  ship condition: no stashed loadout to compare — not exercised')
+        skip('ship condition: no stashed loadout to compare — not exercised')
 
     # A second player's pawn resets the FIRST one's movement stats to the class default -- ES2 treats
     # "the player's ship" as a singleton. Whoever loses the race flies a ship that reverses, strafes and
@@ -437,7 +442,7 @@ def main():
         check('a second player does not slow the first ship', hs == cs,
               f'host MaxSpeedBackward={hs}, client={cs}')
     else:
-        print('INFO  ship speed: could not read the movement component — not exercised')
+        skip('ship speed: could not read the movement component — not exercised')
 
     # LAN discovery: the host (an IP listen server) beacons, and every instance lists what it hears --
     # that is what puts "JOIN <host>" rows in a LAN player's main menu instead of a typed address.
@@ -465,7 +470,8 @@ def main():
 
     print()
     passed = sum(1 for _, ok, _ in results if ok)
-    print(f'{passed}/{len(results)} checks passed')
+    print(f'{passed}/{len(results)} checks passed'
+          + (f', {len(skipped)} not exercised (see the INFO lines above)' if skipped else ''))
     return 0 if passed == len(results) else 1
 
 if __name__ == '__main__':
