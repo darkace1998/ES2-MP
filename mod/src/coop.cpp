@@ -6,10 +6,12 @@
 //   host  -> client: APlayerController::ClientMessage      (reliable, client-executed)
 // Every mod message starts with '$' so a genuine name change is never swallowed.
 #include "coop.h"
+#include "version.h"
 #include "players.h"
 #include "console.h"
 #include "steamp2p.h"
 #include <map>
+#include <set>
 #include "log.h"
 #include "hooks.h"
 #include "combat.h"
@@ -44,6 +46,8 @@ static uint64_t g_txCount = 0, g_rxCount = 0;
 static bool g_verbose = false;
 static double g_now = 0;                 // monotonic seconds accumulated from tick dt
 static bool g_welcomed = false;          // client: the host has acknowledged us
+static bool g_versionSent = false;       // client: told the host which mod version we run (once per connection)
+static std::string g_hostVersion;        // client: the host's, from WELCOME
 // A client only has a registry slot for itself, so roster names for everyone else live here.
 // Rebuilt from every ROSTER and dropped with the session: a name that outlived its player made the
 // lobby overview show an occupied slot nobody could invite into.
@@ -193,7 +197,11 @@ static bool RecvTransform(APlayerController* pc, const std::string& body) {
     pl->tgtVel = FVector{v[7], v[8], v[9]};
     pl->tgtTime = g_now;
     pl->hasTarget = true;
-    ++pl->rxPackets;
+    if (pl->rxPackets++ == 0) {
+        // The first sign that this player is through loading and flying.
+        pl->firstRxTime = g_now;
+        combat::ResendNpcHp();
+    }
     pl->lastRxTime = g_now;
     ++g_rxCount;
     if (g_verbose && (pl->rxPackets % 40 == 1))
@@ -258,6 +266,83 @@ static void SmoothRemotePawns(float dt) {
     }
 }
 
+// ---------------------------------------------------------------- notices
+// Something the player has to know, put in ES2's own HUD log. It runs Blueprint, so it is queued here and
+// shown from the tick, never from a message handler.
+struct Notice { std::string text; int left; double at; };
+static std::vector<Notice> g_notices;
+static std::set<std::string> g_noticed;      // said already in this session (every jump reconnects)
+static void Notify(const std::string& text) {
+    if (text.empty() || !g_noticed.insert(text).second) return;
+    LOGF("[coop] WARNING: %s", text.c_str());
+    g_notices.push_back(Notice{text, 3, g_now + 5.0});
+}
+
+// AESHUD::AddLogMessage's parameters are not in the generated SDK, so read them from the function itself and
+// call it only when every one besides the text is a plain value that zero is valid for.
+static bool ShowOnHud(UObject* hud, const std::string& text) {
+    static bool refused = false;
+    UFunction* fn = refused ? nullptr : FindFunction(hud, "AddLogMessage");
+    if (!fn) return false;
+    constexpr uint64_t CPF_Parm = 0x80;
+    alignas(16) uint8_t parms[256] = {};
+    const int size = UE_FIELD(uint16_t, fn, es2off::UFunction::ParmsSize);
+    int textAt = -1, texts = 0;
+    bool ok = size <= (int)sizeof parms, isText = false;
+    std::string sig;
+    for (auto& p : GetProperties((UStruct*)fn, false)) {
+        if (!(p.Flags & CPF_Parm)) continue;
+        sig += (sig.empty() ? "" : ", ") + p.TypeName + " " + p.Name;
+        if ((p.TypeName == "TextProperty" || p.TypeName == "StrProperty") && p.ElementSize == 16) {
+            ++texts; textAt = p.Offset; isText = p.TypeName == "TextProperty";
+            continue;
+        }
+        bool plain = false;
+        for (const char* t : {"BoolProperty", "ByteProperty", "EnumProperty", "IntProperty", "FloatProperty", "DoubleProperty", "NameProperty"})
+            if (p.TypeName == t) plain = true;
+        if (!plain) ok = false;
+    }
+    if (!ok || texts != 1 || textAt < 0 || textAt + 16 > size) {
+        refused = true;
+        LOGF("[coop] cannot show notices on the HUD: AddLogMessage(%s)", sig.c_str());
+        return false;
+    }
+    FString s(text);
+    if (isText) Rva<void(void*, const FString*)>(es2rva::FText_FromString)(parms + textAt, &s);
+    else memcpy(parms + textAt, &s, sizeof s);
+    ProcessEvent(hud, fn, parms);
+    return true;
+}
+
+static void NoticeTick() {
+    if (g_notices.empty()) return;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    UObject* hud = pc ? UE_FIELD(UObject*, pc, es2off::APlayerController::MyHUD) : nullptr;
+    if (!hud || !IsValidObject(hud) || !LocalPawn()) {          // still loading: nobody would see it
+        for (Notice& n : g_notices) n.at = g_now + 5.0;
+        return;
+    }
+    Notice& n = g_notices.front();
+    if (g_now < n.at) return;
+    if (!ShowOnHud(hud, n.text)) { g_notices.clear(); return; }  // the log has it
+    n.at = g_now + 10.0;                                         // a HUD line fades, so say it three times
+    if (--n.left <= 0) g_notices.erase(g_notices.begin());
+}
+
+// Host: builds from before the version exchange never report one. Ten seconds after a client's ship is first
+// heard from, silence is the answer.
+static void HostVersionTick() {
+    for (auto* p : players::All()) {
+        if (p->local || p->versionChecked || !p->rxPackets || g_now - p->firstRxTime < 10.0) continue;
+        p->versionChecked = true;
+        Notify(es2coop::VersionMismatch(p->name.empty() ? "a player" : p->name, "", es2coop::Version()));
+    }
+}
+
+static std::string WelcomeFor(const players::Player* pl) {
+    return Format("WELCOME|%d|%d|%s", pl->id, players::Count(), es2coop::Version());
+}
+
 // ---------------------------------------------------------------- message dispatch
 bool OnServerMessage(APlayerController* fromPC, const std::string& raw) {
     if (raw.empty() || raw[0] != '$') return false;      // not ours
@@ -273,8 +358,17 @@ bool OnServerMessage(APlayerController* fromPC, const std::string& raw) {
         if (pl) {
             if (!body.empty()) pl->name = RosterSafe(body);
             LOGF("[coop] HELLO from %s -> id %d", pl->name.c_str(), pl->id);
-            SendToClient(fromPC, Format("WELCOME|%d|%d", pl->id, players::Count()));
+            SendToClient(fromPC, WelcomeFor(pl));
             BroadcastRoster();
+        }
+        return true;
+    }
+    if (op == "VER") {
+        if (players::Player* pl = players::ByController(fromPC)) {
+            pl->version = body;
+            pl->versionChecked = true;
+            LOGF("[coop] player %d runs %s", pl->id, body.c_str());
+            Notify(es2coop::VersionMismatch(pl->name.empty() ? "a player" : pl->name, body, es2coop::Version()));
         }
         return true;
     }
@@ -305,6 +399,10 @@ bool OnClientMessage(APlayerController* toPC, const std::string& raw) {
         APlayerController* me = GetFirstLocalPlayerController(GetWorld());
         if (me) players::RegisterLocalAs(me, id);
         LOGF("[coop] WELCOME: I am player %d (%s)", id, body.c_str());
+        // WELCOME|<id>|<players>|<version> -- the version is missing from hosts that predate it
+        const size_t b1 = body.find('|'), b2 = b1 == std::string::npos ? b1 : body.find('|', b1 + 1);
+        g_hostVersion = b2 == std::string::npos ? std::string() : body.substr(b2 + 1);
+        Notify(es2coop::VersionMismatch("the host", g_hostVersion, es2coop::Version()));
         return true;
     }
     if (op == "PT") {
@@ -366,6 +464,7 @@ static void OnRoleChanged(Role r) {
     combat::OnWorldChanged();      // per-player aim/lock/target state is per session too (slots get reused)
     respawn::Reset();
     g_helloSent = false; g_welcomed = false; g_helloAccum = 0; g_sawLocalPC = false; g_helloTries = 0;
+    g_versionSent = false; g_hostVersion.clear();
     if (r != Role::None) { ApplyNoPause(); travel::ApplyOriginShiftPolicy(true); }
     else travel::ApplyOriginShiftPolicy(false);   // give single-player its origin rebasing back
     combat::SetClientDamageBlock(r == Role::Client);
@@ -437,8 +536,9 @@ static void Tick(float dt) {
         respawn::Reset();
         // Back at the front end means the session (and the save it was played from) is over; caches
         // keyed on save content must not leak into the next one.
-        { std::string wn = WorldName(w); if (wn == "Map_MainMenu" || wn == "EntryMap") world_state::ResetSession(); }
+        { std::string wn = WorldName(w); if (wn == "Map_MainMenu" || wn == "EntryMap") { world_state::ResetSession(); g_notices.clear(); g_noticed.clear(); } }
         g_helloSent = false; g_welcomed = false; g_helloAccum = 0; g_sawLocalPC = false; g_helloTries = 0;
+        g_versionSent = false; g_hostVersion.clear();
         if (r == Role::Host) {
             players::SetLocalId(0);
             RegisterLocalHost(GetFirstLocalPlayerController(w));
@@ -449,6 +549,7 @@ static void Tick(float dt) {
     if (r != g_role) { g_role = r; OnRoleChanged(r); }
     travel::Tick(dt, r == Role::Host);
     if (r == Role::None) return;
+    NoticeTick();
     if (uint32_t freed = players::Refresh()) {
         // A slot that went away is reused by the next joiner: nothing keyed on the id may survive it.
         for (int id = 0; id < players::kMaxPlayers; ++id)
@@ -460,6 +561,7 @@ static void Tick(float dt) {
         g_sweepAccum += dt;
         if (g_sweepAccum > 0.5) { g_sweepAccum = 0; RelevancySweep(); }
         EnforceMovementAuthority();
+        HostVersionTick();
         SmoothRemotePawns(dt);
         combat::Tick(dt, true);
         loadout::HostTick(dt);
@@ -487,6 +589,9 @@ static void Tick(float dt) {
                 }
             }
         }
+        // Only after WELCOME: anything sent earlier can reach a host that is not ready and be dropped. An
+        // older host just logs an op it does not know.
+        if (g_welcomed && !g_versionSent) g_versionSent = SendToServer(std::string("VER|") + es2coop::Version());
         g_sendAccum += dt;
         if (g_sendAccum >= 1.0 / g_sendHz) { g_sendAccum = 0; SendLocalTransform(); }
         SmoothRemotePawns(dt);   // other players' ships, fed by the host's PT relay
@@ -511,6 +616,11 @@ static void CmdCoop(const console::Args& a, std::string& out) {
     else if (a.size() > 2 && a[1] == "ownermove") g_ownerAuthoritativeMovement = a[2] == "1";
     else if (a.size() > 1 && a[1] == "sweep") out += Format("swept %d\n", RelevancySweep());
     else if (a.size() > 1 && a[1] == "nopause") ApplyNoPause();
+    else if (a.size() > 2 && a[1] == "notice") {      // try the HUD line without needing two different builds
+        std::string m; for (size_t i = 2; i < a.size(); ++i) m += (i > 2 ? " " : "") + a[i];
+        Notify(m);
+        out += "queued (shown in ~5 s, only in a session; the log says if the HUD refused it)\n";
+    }
     else if (a.size() > 2 && a[1] == "say") {
         std::string m; for (size_t i = 2; i < a.size(); ++i) m += (i > 2 ? " " : "") + a[i];
         if (g_role == Role::Client) SendToServer("SAY|" + m); else SendToAllClients("SAY|" + m);
@@ -523,6 +633,11 @@ static void CmdCoop(const console::Args& a, std::string& out) {
     for (auto* p : players::All())
         if (p->pawn) out += Format("  p%d %-8s repMove=%d hasTarget=%d rx=%llu\n", p->id, p->name.c_str(),
                                    (int)GetReplicateMovement(p->pawn), (int)p->hasTarget, (unsigned long long)p->rxPackets);
+    out += Format("version=%s", es2coop::Version());
+    if (g_role == Role::Client) out += Format(" host=%s", g_hostVersion.empty() ? "older" : g_hostVersion.c_str());
+    for (auto* p : players::All())
+        if (!p->local && g_role == Role::Host) out += Format(" p%d=%s", p->id, !p->version.empty() ? p->version.c_str() : p->versionChecked ? "older" : "?");
+    out += Format(" notices=%d\n", (int)g_notices.size());
 }
 
 static void CmdPlayers(const console::Args& a, std::string& out) {
@@ -573,7 +688,7 @@ static void CmdTp(const console::Args& a, std::string& out) {
 }
 
 void Register() {
-    console::Register("coop", "coop [hz N|verbose 0/1|smooth R|rotrate R|snap D|sweep|say <text>|nopause] - co-op core", CmdCoop);
+    console::Register("coop", "coop [hz N|verbose 0/1|smooth R|rotrate R|snap D|sweep|say <text>|notice <text>|nopause] - co-op core", CmdCoop);
     console::Register("players", "players [prune 0/1] - list the player registry (id, controller, pawn, position)", CmdPlayers);
     console::Register("push", "push <vx> <vy> <vz> - set the local ship's velocity (rubberband test)", CmdPush);
     console::Register("where", "local pawn position and velocity", CmdWhere);
@@ -613,7 +728,7 @@ void OnPostLogin(APlayerController* pc) {
     // this function finished -- so that one is dropped and the id costs a full retry interval. We
     // already know the id here. HELLO stays as the fallback (and is what carries the player's name),
     // and WELCOME is idempotent on the client, so arriving twice is harmless.
-    SendToClient(pc, Format("WELCOME|%d|%d", pl->id, players::Count()));
+    SendToClient(pc, WelcomeFor(pl));
     BroadcastRoster();
 }
 void OnSaveLoad() {

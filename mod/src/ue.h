@@ -148,7 +148,7 @@ uint64_t NetGuidOf(const UObject* actor);          // 0 when unknown / unreplica
 // on a client, so the answer is round-tripped (NetGuidOf(result) == guid) and otherwise found by
 // scanning actors on the reliable object -> guid direction. A failed scan is remembered for a few
 // frames so a caller that retries every tick (weapon ticks do) does not walk GUObjectArray per frame.
-AActor*  ActorFromNetGuid(uint64_t guid);
+AActor*  ActorFromNetGuid(uint64_t guid, bool scan = true);   // scan=false: direct lookup only, for a caller that retries
 uint64_t GuidScans();                              // how many full scans ActorFromNetGuid has run
 void     ResetGuidLookup();                        // on a world change: the memo is per world
 

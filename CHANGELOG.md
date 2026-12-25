@@ -22,6 +22,13 @@ Checked against a simulated engine only; not yet run in the game.
   Both now keep retrying until the host has actually answered.
 - **A failed join could trigger a reconnect on the next solo jump.**
 - **A respawn that failed left the player without a ship** for the rest of the session. It is retried now.
+- **Enemies, mines and ore damaged before you joined looked untouched** until they were hit again; the same
+  after coming back from docking. The host now reports them all once a joiner is flying, and a joiner keeps
+  what it hears about a ship it cannot see yet.
+
+### Added
+- **Version check.** Both sides compare ES2-MP versions on connect. If they differ, both players get a message
+  naming the two versions. Nobody is disconnected. This also spots 0.3.0 and older.
 
 ## [0.3.0] - 2026-10-01
 

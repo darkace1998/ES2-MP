@@ -9,7 +9,7 @@ nothing else is modified and no game file is replaced.
 |---|---|
 | Game | EVERSPACE 2, Steam build **18856734** (v1.4.48188) |
 | Who needs it | **Every player.** The host and each client all install the same DLL. |
-| Same version | All players must be on the same game build (see *Version guard* below). |
+| Same version | All players must be on the same game build (see *Version guard* below) and the same ES2-MP version. The game shows a message if the ES2-MP versions differ. |
 | Steam | Required for invites and for the Steam P2P transport. Direct IP works without it. |
 | Network | Direct IP uses **UDP 7777** (host must be reachable / port-forwarded). Steam invites do not need port forwarding. |
 

@@ -16,6 +16,9 @@ struct Player {
     bool local = false;                // this player is driven by this process
     bool alive = false;
     std::string name;
+    std::string version;               // host: the mod version this client reported
+    bool versionChecked = false;       // host: compared (or given up on: older builds never report one)
+    double firstRxTime = 0;            // host: when its ship was first heard from
 
     // --- remote ship smoothing state (host side, for a client-driven pawn) ---
     ue::FVector tgtLoc{};

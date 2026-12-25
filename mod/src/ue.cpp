@@ -261,7 +261,7 @@ uint64_t NetGuidOf(const UObject* actor) {
 static uint64_t g_guidScans = 0;
 static std::unordered_map<uint64_t, uint64_t> g_guidMiss;   // guid -> frame of the last failed scan
 static constexpr uint64_t kGuidMissFrames = 30;             // ~0.5 s at 60 fps before a guid is scanned for again
-AActor* ActorFromNetGuid(uint64_t guid) {
+AActor* ActorFromNetGuid(uint64_t guid, bool scan) {
     if (!guid) return nullptr;
     void* cache = LocalGuidCache();
     if (!cache) return nullptr;
@@ -272,6 +272,7 @@ AActor* ActorFromNetGuid(uint64_t guid) {
         Rva<std::remove_pointer_t<Fn_GetNetGUID>>(es2rva::FNetGUIDCache_GetNetGUID)(cache, &back, o);
         if (back == guid) return (AActor*)o;
     }
+    if (!scan) return nullptr;
     const uint64_t frame = *Rva<uint64_t>(es2rva::GFrameCounter);
     auto miss = g_guidMiss.find(guid);
     if (miss != g_guidMiss.end() && frame - miss->second < kGuidMissFrames) return nullptr;

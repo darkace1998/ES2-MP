@@ -36,7 +36,8 @@ scripts/undeploy.sh               # back to vanilla
 ```
 `build.sh` globs `mod/src/*.cpp` (no source list to maintain), shows only `error` lines and
 `unused`/`format` warnings (other warnings are in `build.log`), and ends by printing the four exported
-`Dwm*` names.
+`Dwm*` names. It stamps `git describe` into the DLL (`version.h`); players exchange it on connect
+(`WELCOME`/`VER`) and a mismatch is shown to both, so host and client must run the same DLL.
 
 ### Run (skill: es2-launch)
 ```
@@ -151,7 +152,7 @@ calls into them at fixed points:
   `Tick(dt, isHost)` / role-specific ticks.
 - `coop.cpp` message dispatch: host side `combat → loadout → travel → world_state::OnServerOp(fromPC, op, body)`,
   client side `combat → loadout → travel → world_state → loot → respawn::OnClientOp(op, body)`.
-  First `true` wins and unhandled ops are swallowed. `coop` consumes `T|HELLO|SAY` (host) and
+  First `true` wins and unhandled ops are swallowed. `coop` consumes `T|HELLO|VER|SAY` (host) and
   `WELCOME|PT|SAY|ROSTER` (client) before the chain — a new op name must not collide with any of these.
 - `net.cpp` wraps `AESGameModeBase::SpawnDefaultPawnAtTransform` in `loadout::BeginSubstitution/EndSubstitution`;
   `coop.cpp` calls `combat::SetClientDamageBlock` on every role change and `travel::ApplyOriginShiftPolicy`

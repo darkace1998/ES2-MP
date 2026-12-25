@@ -1210,3 +1210,25 @@ the new code none. The game itself has not run this build.
 
 To check live: `verify.py --travel`; a host-only session that jumps with `goto` and must still be listening;
 a client that is docked while the host jumps; `connect` from a loaded map before the host is up.
+
+## Late-join hitpoints and the version check (2026-12-25) -- NOT yet run live
+
+Findings 4 and 6 of the same audit, checked the same way (real `coop.cpp`, `combat.cpp` and `players.cpp`
+against a fake engine).
+
+- **Hitpoints.** The host reports only changes, against one shared "last sent". `combat::ResendNpcHp` forgets
+  those values (not the announced deaths) when a client's first transform arrives, the first sign that it is
+  past its loading screen. Waiting for the ghost query, as the audit suggested, would miss a client with
+  nothing to ask about.
+- **Values for an NPC that has not replicated yet** are held on the client (`g_heldHp`) and applied when it
+  appears. An entry goes only after a later pass finds the values still there, in case the actor initialises
+  its own hitpoints after we wrote. `combat` shows `heldHp / landed / expired`; expired should stay 0.
+- **Version.** `scripts/build.sh` stamps `git describe`. The host's goes out as a third `WELCOME` field, the
+  client answers `VER|<version>`. Older builds ignore both, and are recognised by their silence.
+- **The message on screen is the unproven part.** It goes through `AESHUD::AddLogMessage`, whose parameters
+  are not in the SDK. The mod reads them by reflection and calls it only if everything besides the one text is
+  a plain value; otherwise it logs `cannot show notices on the HUD: AddLogMessage(...)`. The log line
+  `WARNING: ES2-MP version mismatch` is written either way.
+
+To check live: `coop notice hello` in a session, and look for it on the HUD; damage an NPC, connect a client
+and compare its bars; `coop` on both sides for the versions.
