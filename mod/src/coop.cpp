@@ -558,6 +558,7 @@ static void Tick(float dt) {
     loadout::HudRebindTick();   // the HUD caches the pawn; it must follow every pawn swap
     loadout::CrosshairCategoryTick(dt);   // clients never get ES2's SetWeaponCategory call
     if (r == Role::Host) {
+        players::EnforceLimit();
         g_sweepAccum += dt;
         if (g_sweepAccum > 0.5) { g_sweepAccum = 0; RelevancySweep(); }
         EnforceMovementAuthority();

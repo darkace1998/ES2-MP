@@ -33,7 +33,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Death | game-over is 100% Blueprint and game-mode-side. The game-over pawn is never possessed (hard veto on `AController::Possess`), the player is respawned in their own ship with hull/shield restored, and `LoadGame`/`ReturnToMainMenu` are blocked while a session is live (host: only while another player is connected; client: `LoadGame` always). |
 | Travel | `goto <LocationID>` runs ES2's real `ChangeLocation`; the host re-listens on the far side and clients auto-reconnect. World origin shifting forced off (it desynced all absolute coordinates). |
 | Steam P2P | `SteamNetDriver` verified live with `bIsPassthrough=0` (real P2P). The accept gate ES2 leaves shut (`GetNumSessions()<=0`) is forced open while hosting. `steam` self-checks the whole path and prints the join address. |
-| Capacity | `maxplayers` (GameSession default 16; ES2 has no cap of its own) |
+| Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
 - **Correct for desync, never aim FOR the player.** The first version of the aim fix replaced the
@@ -1232,3 +1232,13 @@ against a fake engine).
 
 To check live: `coop notice hello` in a session, and look for it on the HUD; damage an NPC, connect a client
 and compare its bars; `coop` on both sides for the versions.
+
+## Player limit (2026-12-25) -- NOT yet run live
+
+Finding 7. The engine already refuses a surplus joiner at login (`AGameSession::AtCapacity`, "Server full."),
+but it counted to 16. `players::EnforceLimit` writes 4 into the live `GameSession` from the host tick, because
+every map creates a new one. A client's screen gives no reason for a refusal; only LAN rows show FULL.
+
+To check live with two instances: `maxplayers 1` on the host, then `connect` on the client. It must not get
+in, and the host must log no `PostLogin` for it. `maxplayers 4`, connect again, and it must. Then jump:
+`maxplayers` must still read 4 on the new map.

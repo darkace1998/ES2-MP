@@ -148,7 +148,7 @@ Delete `dwmapi.dll` (and `dwmapi.pdb`, if present) from `ES2/Binaries/Win64/`, a
 
 ## Known limitations
 
-- **Up to 4 players.** Two is the tested configuration.
+- **Up to 4 players**, the host included; a fifth is refused. Two is the tested configuration.
 - **Save handling.** Each player keeps their own ship, loadout and progression from their own save.
   World and mission progress follows the host.
 - **No joining from the main menu itself.** Travelling to a host from that screen crashes the game (ES2's

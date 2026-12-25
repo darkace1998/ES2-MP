@@ -449,7 +449,7 @@ def main():
 
     mp = con(HOST, 'maxplayers')
     m = re.search(r'MaxPlayers=(\d+)', mp)
-    check('host capacity >= 4 players', bool(m and int(m.group(1)) >= 4), mp.strip())
+    check('host lets in 4 players and no more', bool(m and int(m.group(1)) == 4), mp.strip())
 
     if do_travel:
         dest = 'S01L01' if 'S01L01' not in (hw.group(1) if hw else '') else 'S01ML01'

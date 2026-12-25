@@ -366,7 +366,7 @@ static std::string SlotLabel(int i) {
         auto hosts = lan::Hosts();
         if (i >= (int)hosts.size()) return {};
         const lan::Host& h = hosts[i];
-        return Format("JOIN  %s  (%d/%d)", h.name.c_str(), h.players, h.maxPlayers);
+        return Format("%s  %s  (%d/%d)", h.Full() ? "FULL" : "JOIN", h.name.c_str(), h.players, h.maxPlayers);
     }
     std::string name = coop::RosterName(i);
     if (name.empty() && i == players::LocalId()) name = coop::LocalPlayerName();
@@ -461,7 +461,8 @@ static void ArmJoin(const std::string& addr, const char* why) {
 static void OnSlotClicked(int i) {
     if (!LobbyVisible()) {                               // a LAN game row
         auto hosts = lan::Hosts();
-        if (i < (int)hosts.size()) ArmJoin(hosts[i].addr, Format("LAN game '%s' picked", hosts[i].name.c_str()).c_str());
+        if (i < (int)hosts.size() && hosts[i].Full()) LOGF("[menu] LAN game '%s' is full (%d/%d)", hosts[i].name.c_str(), hosts[i].players, hosts[i].maxPlayers);
+        else if (i < (int)hosts.size()) ArmJoin(hosts[i].addr, Format("LAN game '%s' picked", hosts[i].name.c_str()).c_str());
         return;
     }
     if (!coop::RosterName(i).empty()) return;           // an occupied slot is just a readout
@@ -613,8 +614,13 @@ void Tick(float dt) {
             ++g_joinAttempts;
             g_nextJoinAttempt = g_menuNow + 10.0;
             g_armHost = false;        // joining and hosting are exclusive
-            LOGF("[menu] joining %s from '%s' (attempt %d)", g_pendingJoin.c_str(), wn.c_str(), g_joinAttempts);
-            LOGF("[menu] %s", console::Dispatch("connect " + g_pendingJoin, true).c_str());
+            // A refused `open` throws the player out of the map they are in, so do not even try a full game.
+            if (lan::IsFull(g_pendingJoin)) {
+                LOGF("[menu] %s is full, waiting for a seat (attempt %d)", g_pendingJoin.c_str(), g_joinAttempts);
+            } else {
+                LOGF("[menu] joining %s from '%s' (attempt %d)", g_pendingJoin.c_str(), wn.c_str(), g_joinAttempts);
+                LOGF("[menu] %s", console::Dispatch("connect " + g_pendingJoin, true).c_str());
+            }
             if (g_joinAttempts >= 18) {   // ~3 minutes
                 LOGF("[menu] giving up on the invite to %s — is the host in a game yet?", g_pendingJoin.c_str());
                 g_pendingJoin.clear();

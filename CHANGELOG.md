@@ -25,6 +25,8 @@ Checked against a simulated engine only; not yet run in the game.
 - **Enemies, mines and ore damaged before you joined looked untouched** until they were hit again; the same
   after coming back from docking. The host now reports them all once a joiner is flying, and a joiner keeps
   what it hears about a ship it cannot see yet.
+- **A fifth player could connect** and flew around without a slot, in a copy of the host's ship. The game now
+  turns them away. A full LAN game is listed as FULL and cannot be picked.
 
 ### Added
 - **Version check.** Both sides compare ES2-MP versions on connect. If they differ, both players get a message

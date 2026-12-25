@@ -78,7 +78,7 @@ static void MaybeBeacon(float dt) {
     if (g_sendAccum < kBeaconEvery) return;
     g_sendAccum = 0;
     std::string msg = Format("ES2COOP1|%u|%d|%d|%d|%s|%s", g_nonce, travel::ListenPort(), players::Count(),
-                             players::kMaxPlayers, Clean(WorldName(GetWorld())).c_str(), Clean(coop::LocalPlayerName()).c_str());
+                             players::Limit(), Clean(WorldName(GetWorld())).c_str(), Clean(coop::LocalPlayerName()).c_str());
     sockaddr_in to{}; to.sin_family = AF_INET; to.sin_port = htons(kBeaconPort);
     for (u_long ip : {INADDR_BROADCAST, (u_long)INADDR_LOOPBACK}) {
         to.sin_addr.s_addr = htonl(ip);
@@ -134,6 +134,11 @@ std::vector<Host> Hosts() {
     std::vector<Host> out;
     for (auto& [t, h] : v) out.push_back(h);
     return out;
+}
+
+bool IsFull(const std::string& addr) {
+    for (auto& [nonce, s] : g_seen) if (s.host.addr == addr) return s.host.Full();
+    return false;
 }
 
 static void CmdLan(const console::Args& a, std::string& out) {

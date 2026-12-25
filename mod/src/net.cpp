@@ -265,19 +265,17 @@ static void CmdNet(const console::Args&, std::string& out) {
     }
 }
 
-// Player capacity. AGameSession::MaxPlayers comes from the packaged ini (UE default 16), and
-// AGameSession::AtCapacity prefers the net.MaxPlayersOverride cvar when it is > 0. ES2 itself has no
-// player cap of its own, so co-op only needs this raised/confirmed, not patched.
+// Player capacity. AGameSession::MaxPlayers comes from the packaged ini (UE default 16), so the mod sets its
+// own limit (players::EnforceLimit). Lowering it lets two instances test the refusal: `maxplayers 1` on the
+// host, then connect.
 static void CmdMaxPlayers(const console::Args& a, std::string& out) {
     AGameModeBase* gm = GetGameMode(GetWorld());
     if (!gm) { out = "no game mode (host only)\n"; return; }
     UObject* gs = UE_FIELD(UObject*, gm, es2off::AGameModeBase::GameSession);
     if (!gs) { out = "no game session\n"; return; }
     if (a.size() > 1) {
-        int n = atoi(a[1].c_str());
-        UE_FIELD(int32_t, gs, es2off::AGameSession::MaxPlayers) = n;
-        ExecConsoleCommand(Format("net.MaxPlayersOverride %d", n));
-        LOGF("[net] MaxPlayers -> %d", n);
+        players::SetLimit(atoi(a[1].c_str()));
+        if (coop::CurrentRole() == coop::Role::Host) players::EnforceLimit();
     }
     out += Format("GameSession=%s MaxPlayers=%d MaxSpectators=%d (connected=%d)\n",
                   GetName(gs).c_str(),
@@ -287,7 +285,7 @@ static void CmdMaxPlayers(const console::Args& a, std::string& out) {
 }
 
 void Register() {
-    console::Register("maxplayers", "maxplayers [N] - show/raise the host's player capacity", CmdMaxPlayers);
+    console::Register("maxplayers", "maxplayers [1-4] - show/set how many may play, host included", CmdMaxPlayers);
     console::Register("listen", "listen [port=7777] - turn current world into a listen server", CmdListen);
     console::Register("connect", "connect <ip[:port]> - open <addr> (join a host)", CmdConnect);
     console::Register("travel", "travel <map> - UWorld::ServerTravel", CmdTravel);
