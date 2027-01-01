@@ -283,6 +283,44 @@ static void CmdUiWatch(const console::Args& a, std::string& out) {
     for (int i = 0; i < (int)f.size() && i < 6; ++i) out += Format("  frame %llu: %d\n", (unsigned long long)f[i].first, f[i].second);
 }
 
+// ES2 keeps the open menus in UESGameInstance::WidgetStacksInstance, which outlives every map, and empties it in
+// AESGameModeBase::EndPlay. A client has no game mode, so each map it follows the host out of leaves entries behind
+// whose widgets are gone. DestroyAllWidgets does not check for that and calls through null: after a single jump, a
+// client that quit to the main menu crashed. Drop the dead entries before ES2 walks the list, and on arrival.
+//
+// WidgetStacks starts with TArray<WidgetStackEntry> m_stacks[8]; an entry is 40 bytes and starts with the widget's
+// FWeakObjectPtr. Removing one leaks its TWeakPtr's reference on a dead Slate control block: a few bytes per jump.
+static constexpr int kWidgetStackCount = 8, kWidgetStackEntrySize = 40;
+static int DropDeadWidgets(void* stacks) {
+    struct RawArray { char* Data; int32_t Num; int32_t Max; };
+    int dropped = 0;
+    for (int i = 0; i < kWidgetStackCount; ++i) {
+        RawArray& st = reinterpret_cast<RawArray*>(stacks)[i];
+        int kept = 0;
+        for (int e = 0; e < st.Num; ++e) {
+            char* entry = st.Data + (size_t)e * kWidgetStackEntrySize;
+            const int32_t index = UE_FIELD(int32_t, entry, 0), serial = UE_FIELD(int32_t, entry, 4);
+            UObject* w = serial != 0 && index >= 0 && index < NumObjects() ? ObjectAt(index) : nullptr;
+            if (!w || IdOf(w).serial != serial || IsGarbage(w)) { ++dropped; continue; }
+            if (kept != e) memcpy(st.Data + (size_t)kept * kWidgetStackEntrySize, entry, kWidgetStackEntrySize);
+            ++kept;
+        }
+        st.Num = kept;
+    }
+    if (dropped) LOGF("[ui] dropped %d menu entr%s left over from an earlier map", dropped, dropped == 1 ? "y" : "ies");
+    return dropped;
+}
+void PruneWidgetStacks() {
+    if (UGameInstance* gi = GetGameInstance())
+        DropDeadWidgets(reinterpret_cast<char*>(gi) + es2off::UESGameInstance::WidgetStacksInstance);
+}
+using Fn_DestroyAllWidgets = void (*)(void* stacks);
+static Fn_DestroyAllWidgets o_DestroyAllWidgets = nullptr;
+static void H_DestroyAllWidgets(void* stacks) {
+    DropDeadWidgets(stacks);
+    o_DestroyAllWidgets(stacks);
+}
+
 void Register() {
     console::Register("spawnlog", "spawnlog [on|off|dump|clear] - census of client-side actor spawns (replicated vs local)", CmdSpawnLog);
     console::Register("guard", "guard [on|off|verbose 0/1|add <Class>|del <Class>] - block client-side gameplay spawns", CmdGuard);
@@ -290,6 +328,7 @@ void Register() {
 }
 void OnInit() {
     hooks::Install("UWorld::SpawnActor(Transform)", es2rva::UWorld_SpawnActor_Transform, (void*)&H_SpawnActor, (void**)&o_SpawnActor);
+    hooks::Install("WidgetStacks::DestroyAllWidgets", es2rva::WidgetStacks_DestroyAllWidgets, (void*)&H_DestroyAllWidgets, (void**)&o_DestroyAllWidgets);
     hooks::Install("AESHUD::Tick", es2rva::AESHUD_Tick, (void*)&H_HudTick, (void**)&o_HudTick);
     hooks::Install("UHUDMarkerDefaultWidget::RegisterForAsync", es2rva::UHUDMarkerDefaultWidget_RegisterForAsync, (void*)&H_MarkerRegister, (void**)&o_MarkerRegister);
     hooks::Install("UHUDMarkerDefaultWidget::UnregisterForAsync", es2rva::UHUDMarkerDefaultWidget_UnregisterForAsync, (void*)&H_MarkerUnregister, (void**)&o_MarkerUnregister);

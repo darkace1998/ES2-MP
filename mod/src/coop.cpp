@@ -22,6 +22,7 @@
 #include "loot.h"
 #include "respawn.h"
 #include "attribution.h"
+#include "authority.h"
 #include <windows.h>
 #include <cmath>
 #include <cstring>
@@ -539,6 +540,7 @@ static void Tick(float dt) {
         loot::Reset();
         players::Reset();
         g_remoteNames.clear();
+        if (r == Role::Client) authority::PruneWidgetStacks();
         ResetGuidLookup();
         combat::OnWorldChanged();     // pointer-keyed caches (NPC state, HUD/pawn latches) must not survive a map
         loadout::OnWorldChanged();

@@ -36,6 +36,9 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
+- **A client never empties ES2's widget stacks.** They live in the game instance and are cleared by
+  `AESGameModeBase::EndPlay`, which a client does not have; `DestroyAllWidgets` then calls through a dead weak pointer.
+  `authority.cpp` drops dead entries first. This is also the "test-method trap" crash described under LAN/Steam below.
 - **Ordinary stations dock in place.** `ADockableStation::PlayerConfirmDocking` plays a landing and opens the menu in
   the same map, so nobody leaves the session; undock with the Blueprint's `Undock` (`TriggerUndockAnimation` alone
   leaves `bIsMovementBlocked` set). The `Cinematics` map described as docking further down is `OpenCinematicMap`.

@@ -445,6 +445,7 @@ namespace es2off {
   }
   namespace UESGameInstance {
     constexpr uint32_t __size = 4768;
+    constexpr uint32_t WidgetStacksInstance = 0x11F0; // WidgetStacks (size 136) from UESGameInstance
     constexpr uint32_t bUseWorldOriginShifting = 0x214; // bool (size 1) from UESGameInstance
     constexpr uint32_t WorldOriginShiftingStack = 0x1290; // int (size 4) from UESGameInstance
   }

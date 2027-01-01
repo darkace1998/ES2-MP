@@ -194,6 +194,7 @@ namespace es2rva {
   constexpr uint32_t UScriptStruct_ImportText = 0x3ACED0C; // public: wchar_t const * __cdecl UScriptStruct::ImportText(wchar_t const *, void *, class UObject *, int, class FOutputDevice *, class FString const &, bool) const
   constexpr uint32_t UGameplayLib_RefreshPlayerShipData = 0x608CE94; // public: static void __cdecl UGameplayLib::RefreshPlayerShipData(void)
   constexpr uint32_t AController_UnPossess = 0x16CF5E8; // public: virtual void __cdecl AController::UnPossess(void)
+  constexpr uint32_t WidgetStacks_DestroyAllWidgets = 0x61143AC; // public: void __cdecl WidgetStacks::DestroyAllWidgets(void)
   constexpr uint32_t AESHUD_Tick = 0x13920B4; // public: virtual void __cdecl AESHUD::Tick(float)
   constexpr uint32_t UHUDMarkerDefaultWidget_RegisterForAsync = 0x322C590; // public: void __cdecl UHUDMarkerDefaultWidget::RegisterForAsync(class UUserWidget *, class UWidget *, class UWidget *, class UWidget *, class UWidget *, bool)
   constexpr uint32_t UHUDMarkerDefaultWidget_UnregisterForAsync = 0x322CBA0; // public: void __cdecl UHUDMarkerDefaultWidget::UnregisterForAsync(void)

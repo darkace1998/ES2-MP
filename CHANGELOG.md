@@ -10,6 +10,8 @@ it is regenerated and rebuilt.
 ## [Unreleased]
 
 ### Fixed
+- **A joined player's game crashed when returning to the main menu** after following the host through at least one
+  jump. The game's list of open menus kept entries from the earlier map.
 - **While the host was docked, other players saw the host's ship back where it was before docking.** The mod's ship
   smoothing kept moving the docked ship to an outdated position.
 - A client that was docked when the host jumped still counted as docked after following.
@@ -17,6 +19,7 @@ it is regenerated and rebuilt.
 ### Added
 - `scripts/dock-test.py`: docks and undocks host and client for real, alone, together, and with the host jumping
   away from a docked client (`--jump`).
+- `scripts/leave-test.py`: a client follows a jump, returns to the main menu and loads a save.
 
 ## [0.3.3] - 2027-01-01
 

@@ -57,6 +57,7 @@ python3 scripts/verify.py [--travel]             # end-to-end checks against the
 python3 scripts/combat-test.py [secs] [--route 0|1] [--ship]   # client fire -> host-side damage, vs a no-fire baseline
 python3 scripts/damage-test.py [secs] [--host]   # god mode off: shield/armor/hull fall, death, respawn, guns work again
 python3 scripts/dock-test.py [n] [--jump LOC]    # dock/undock host and client (needs a station: goto S01L04)
+python3 scripts/leave-test.py [LOC]             # client follows a jump, quits to the main menu, loads a save (ends the session)
 python3 scripts/loadout-test.py [from] [to]      # ship provenance: client rewrites its blob, host must show it
 python3 scripts/weapon-swap-test.py [swaps]      # equipped-slot / reticle agreement across NextWeapon
 ```
