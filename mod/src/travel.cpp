@@ -173,6 +173,18 @@ void OnSaveLoad() { g_saveLoadUntil = g_now + kSaveLoadWindow; }
 void SetListenPort(int port) { g_listenPort = port; }
 int  ListenPort() { return g_listenPort; }
 
+// ES2 forgets the docking point as part of ChangeLocation. A client never runs that -- it follows the host by
+// reconnecting -- so one that was docked when the host jumped arrived still "docked" at the station it left.
+static void ForgetDockingPoint() {
+    UObject* pd = Rva<UObject*()>(es2rva::UGameplayLib_GetPlayerData)();
+    if (!pd) return;
+    FName& at = UE_FIELD(FName, pd, es2off::UPlayerData::CurrentDockingPoint);
+    if (at.IsNone()) return;
+    LOGF("[travel] leaving the station '%s' behind", at.ToString().c_str());
+    at = FName{};
+    UE_FIELD(FName, pd, es2off::UPlayerData::PreviousDockingPoint) = FName{};
+}
+
 // Driven from the coop tick on both sides.
 void Tick(float dt, bool isHost) {
     g_now += dt;
@@ -285,6 +297,7 @@ void Tick(float dt, bool isHost) {
         }
         if (++g_reconnectTries > 8) { LOGF("[travel] giving up reconnecting to %s", g_hostAddr.c_str()); g_reconnectAt = 0; g_reconnectTries = 0; return; }
         LOGF("[travel] reconnecting to %s (try %d)", g_hostAddr.c_str(), g_reconnectTries);
+        ForgetDockingPoint();
         ExecConsoleCommand("open " + g_hostAddr);
         g_reconnectAt = g_now + 12.0;      // retry until it takes
     }

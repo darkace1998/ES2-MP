@@ -36,6 +36,11 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
+- **Ordinary stations dock in place.** `ADockableStation::PlayerConfirmDocking` plays a landing and opens the menu in
+  the same map, so nobody leaves the session; undock with the Blueprint's `Undock` (`TriggerUndockAnimation` alone
+  leaves `bIsMovementBlocked` set). The `Cinematics` map described as docking further down is `OpenCinematicMap`.
+- **An attached actor's `ReplicatedMovement` is stale.** UE replicates `AttachmentReplication` instead, so
+  `NpcFollowTick` must leave attached ships alone (it dragged the docked host ship back out).
 - **ES2 calls `DisableMovement` on the controller at death and never undoes it** (single-player loads a save).
   `bIsMovementBlocked` makes `InputStartFire*` return early, so a respawned player flew but could not shoot while
   `fireApplied` kept counting. `respawn.cpp` calls `EnableMovement`. A counter of routed presses is not proof of a shot.

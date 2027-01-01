@@ -222,6 +222,7 @@ namespace es2off {
     constexpr uint32_t Role = 0x168; // TEnumAsByte<enum ENetRole> (size 1) from AActor
     constexpr uint32_t NetDriverName = 0x160; // FName (size 8) from AActor
     constexpr uint32_t ReplicatedMovement = 0xD0; // FRepMovement (size 136) from AActor
+    constexpr uint32_t AttachmentReplication = 0x70; // FRepAttachment (size 96) from AActor
     constexpr uint32_t NetUpdateFrequency = 0x188; // float (size 4) from AActor
     constexpr uint32_t MinNetUpdateFrequency = 0x18C; // float (size 4) from AActor
     constexpr uint32_t NetPriority = 0x190; // float (size 4) from AActor
@@ -499,6 +500,8 @@ namespace es2off {
     constexpr uint32_t Credits = 0x120; // int (size 4) from UPlayerData
     constexpr uint32_t PlayerLevel = 0x128; // int (size 4) from UPlayerData
     constexpr uint32_t XP = 0x12C; // float (size 4) from UPlayerData
+    constexpr uint32_t CurrentDockingPoint = 0x1508; // FName (size 8) from UPlayerData
+    constexpr uint32_t PreviousDockingPoint = 0x1518; // FName (size 8) from UPlayerData
   }
   namespace FTaskSaveGameData {
     constexpr uint32_t __size = 320;

@@ -925,6 +925,7 @@ struct NpcTarget {
     FVector loc{}, vel{};
     double at = 0;
     bool has = false;
+    bool held = false;      // was attached to something: loc is from before that, wait for a fresh one
 };
 static std::map<AActor*, NpcTarget> g_npcTargets;
 static std::vector<AActor*> g_npcCache;
@@ -972,6 +973,16 @@ void NpcFollowTick(float dt) {
         if (rl.X == 0 && rl.Y == 0 && rl.Z == 0) continue;            // nothing replicated yet
 
         NpcTarget& t = g_npcTargets[act];
+        // A docked ship is ATTACHED to the station. UE then replicates its offset from the parent (and applies
+        // it here by itself) and stops updating ReplicatedMovement, which still names the spot from before the
+        // docking -- following that dragged the host's docked ship back out to where it came from.
+        // FRepAttachment::AttachParent is the struct's first member.
+        if (UE_FIELD(AActor*, act, es2off::AActor::AttachmentReplication)) {
+            t.loc = rl; t.has = t.held = true;
+            continue;
+        }
+        if (t.held && rl.X == t.loc.X && rl.Y == t.loc.Y && rl.Z == t.loc.Z) continue;   // just let go, nothing newer yet
+        if (t.held) t = NpcTarget{};
         if (!t.has || rl.X != t.loc.X || rl.Y != t.loc.Y || rl.Z != t.loc.Z) {
             t.loc = rl; t.vel = rv; t.at = g_npcNow; t.has = true;    // a fresh update landed
         }
