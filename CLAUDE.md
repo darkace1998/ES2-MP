@@ -55,6 +55,7 @@ weapon shot (ES2's own null deref in `PlayWeaponFireFX`), so don't use them for 
 scripts/test-logic.sh                            # mod/test/*_test.cpp with the local C++ compiler; no game needed, seconds
 python3 scripts/verify.py [--travel]             # end-to-end checks against the live pair; exit 1 on any FAIL (~2 min, +travel ~4)
 python3 scripts/combat-test.py [secs] [--route 0|1] [--ship]   # client fire -> host-side damage, vs a no-fire baseline
+python3 scripts/damage-test.py [max secs]        # god mode off: client shield/armor/hull fall on both sides, death, respawn
 python3 scripts/loadout-test.py [from] [to]      # ship provenance: client rewrites its blob, host must show it
 python3 scripts/weapon-swap-test.py [swaps]      # equipped-slot / reticle agreement across NextWeapon
 ```

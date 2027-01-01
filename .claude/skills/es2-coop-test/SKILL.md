@@ -31,6 +31,9 @@ a jump takes both players along.
   rewrite its outgoing ship blob, forces the host to re-apply it, then prints both players' equipped
   weapons *as the host sees them*. The client's pawn must show the rewritten weapon and the host's
   must not.
+- **Player damage**: `python3 scripts/damage-test.py` — the only live test with god mode off. Follows the client's
+  shield, armor and hull on both machines until the ship dies and is replaced. Run it on a fresh session: it needs
+  enemies that are still alive. Under `god 1` a ship stops at a sliver of shield and never loses armor or hull.
 - **Steam transport**: `python3 scripts/console.py 27100 steam` self-checks the whole Steam path on
   one machine — subsystem, SteamAPI init, socket subsystem, your own SteamID64 (the join address),
   the resolved net driver and whether it is real P2P or silently degraded to UDP. Note the transport

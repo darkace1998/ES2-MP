@@ -9,6 +9,16 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.2] - 2027-01-01
+
+The mod itself is unchanged from 0.3.1. The version check compares version names, so a session that mixes 0.3.1
+and 0.3.2 works but shows the version message.
+
+### Added
+- **`scripts/damage-test.py`** checks that enemy fire takes down a client's shield, armor and hull, that the
+  client's own bars follow, and that the player gets a repaired ship after dying. The other live tests run with
+  god mode on, so none of them covered this.
+
 ## [0.3.1] - 2027-01-01
 
 For game build **25503461** (the 31 October update, Unreal Engine 5.6.1). Older versions of the mod switch
