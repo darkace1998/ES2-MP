@@ -71,12 +71,12 @@ template <class Ret, class... Args> inline Ret VCall(const void* obj, int slot, 
     return reinterpret_cast<Fn>(vt[slot])(obj, args...);
 }
 namespace vt { // vtable slots from the PDB (tools/pdb_types.py vtable <Class>)
-    constexpr int UNetConnection_LowLevelGetRemoteAddress = 93;
-    constexpr int UNetConnection_LowLevelDescribe = 94;
-    constexpr int UNetConnection_Describe = 95;
+    constexpr int UNetConnection_LowLevelGetRemoteAddress = 90;
+    constexpr int UNetConnection_LowLevelDescribe = 91;
+    constexpr int UNetConnection_Describe = 92;
     // ES2 OVERRIDES this one (UMovementRootComponent::SetSimulatePhysics), which is the class every ship's
     // CollisionRoot0 actually is — calling the UPrimitiveComponent RVA directly would run the wrong body.
-    constexpr int UPrimitiveComponent_SetSimulatePhysics = 213;
+    constexpr int UPrimitiveComponent_SetSimulatePhysics = 219;
 }
 
 // ---------------------------------------------------------------- UObject family (opaque; accessed via offsets)

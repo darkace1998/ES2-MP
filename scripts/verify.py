@@ -367,7 +367,7 @@ def main():
         m = re.match(r'([0-9A-F]{16}) ', line.strip())
         if m and 'role=3/2' in line: cpc = '0x' + m.group(1)
     if npc:
-        m = re.search(r'0x03B8 XP\s+ObjectProperty.*?([0-9A-F]{16})\s*$', con(HOST, f'props {npc}'), re.M)
+        m = re.search(r'0x[0-9A-F]+ XP\s+ObjectProperty.*?([0-9A-F]{16})\s*$', con(HOST, f'props {npc}'), re.M)
         if m: xpc = '0x' + m.group(1)
     lvl = xp_of(HOST)
     if npc and xpc and cpawn and cpc and lvl:
@@ -432,7 +432,7 @@ def main():
     # hovers at ~59% speed, which reads as "the other player is permanently cruising". Both players fly
     # the same ship in this save, so their values must agree.
     def ship_speed(port):
-        m = re.search(r'0x0378 ShipMovement\s+ObjectProperty\s+=.*?([0-9A-F]{16})\s*$',
+        m = re.search(r'0x[0-9A-F]+ ShipMovement\s+ObjectProperty\s+=.*?([0-9A-F]{16})\s*$',
                       con(port, 'props pawn'), re.M)
         if not m: return None
         mm = re.search(r'MaxSpeedBackward.*?BaseValue=(\d+)', con(port, f'props 0x{m.group(1)}'))

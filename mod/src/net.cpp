@@ -111,7 +111,7 @@ static void H_RestartPlayer(AGameModeBase* gm, void* c) {
     LOGF("[net] RestartPlayer done -> pawn=%s", GetFullName(pawn).c_str());
 }
 // AESGameModeBase::SpawnDefaultPawnAtTransform_Implementation is written for exactly one player: it
-// caches the spawned pawn/controller/playerdata on the game mode (+0x508/+0x510/+0x518) and fills the
+// caches the spawned pawn/controller/playerdata on the game mode (+0x590/+0x598/+0x5A0) and fills the
 // pawn's ShipData from the process-global UPlayerData. When it runs for a joining CLIENT that clobbers
 // the host's own game-mode state (out-of-bounds checks, jump handling and more then act on the wrong
 // pawn). So for a remote controller we snapshot those fields, and restore them afterwards.
@@ -205,6 +205,7 @@ static bool ApplyNetDriverMode(const std::string& mode, std::string& out, bool p
 static void CmdNetDriver(const console::Args& a, std::string& out) {
     std::string mode = a.size() > 1 ? a[1] : g_netDriverMode;
     if (mode != "ip" && mode != "steam") { out = "usage: netdriver ip|steam\n"; return; }
+    if (mode == "steam" && !steamp2p::kHasTransport) { out = "no Steam net driver in this game build; use ip\n"; return; }
     ApplyNetDriverMode(mode, out);
     out += "mode=" + g_netDriverMode + "\n";
 }
@@ -225,6 +226,7 @@ static void CmdConnect(const console::Args& a, std::string& out) {
     std::string addr = a[1];
     // Every way in ends here (console, LAN row, Steam connect string), and the address goes into a console line.
     if (!es2coop::IsValidConnectAddr(addr)) { out = "not a valid address: expected ip[:port], a host name, or steam.<id>:<port>\n"; return; }
+    if (!steamp2p::kHasTransport && addr.rfind("steam.", 0) == 0) { out = "Steam P2P is unavailable in this game build; connect by IP\n"; return; }
     const bool hasPort = addr[0] == '[' ? addr.back() != ']' : addr.find(':') != std::string::npos;
     if (!hasPort && addr.rfind("steam.", 0) != 0) addr += ":7777";
     // The address decides the driver for THIS connection only. Persisting it left a former Steam joiner

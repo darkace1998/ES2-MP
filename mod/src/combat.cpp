@@ -1205,7 +1205,7 @@ static void H_DamageDealt(UObject* hpComp, float amount, void* instigator, AActo
     o_DamageDealt(hpComp, amount, instigator, causer, victim, hit, bCritical, bIsKill);
     if (!g_dmgNumbers || amount <= 0.f || !hpComp || !victim) return;
     // Attribute through the INSTIGATOR, which is what ES2 itself does (it reads AController::Pawn at
-    // +0x2E8 and compares that with the local player). The causer is only the pawn for instant-hit
+    // +0x368 and compares that with the local player). The causer is only the pawn for instant-hit
     // weapons; for anything that launches something it is the projectile actor, so attributing by
     // causer silently dropped every projectile hit -- exactly the weapons whose numbers went missing.
     players::Player* pl = nullptr;

@@ -14,6 +14,9 @@ Exit code: 0 = they agree, 1 = they do not, 2 = could not measure (no HUD, or no
 import subprocess, sys, os, re, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# UWeaponComponent::EquippedSlotIndex is not a UPROPERTY, so it is peeked; the offset comes from the generated SDK.
+SLOT_OFF = int(re.search(r'EquippedSlotIndex = 0x([0-9A-Fa-f]+);.*UWeaponComponent',
+                         open(os.path.join(ROOT, 'sdk/gen/offsets.h')).read()).group(1), 16)
 PORTS = {'host': '27100', 'client': '27101'}
 
 
@@ -35,20 +38,20 @@ def widgets(port):
         return None
     def tail_ptr(text, marker):
         for line in text.split('\n'):
-            if marker in line:
+            if re.search(rf'0x[0-9A-F]+ {marker}\s+ObjectProperty', line):      # by name: offsets move with every game build
                 m = re.search(r'([0-9A-F]{16})\s*$', line)
                 if m:
                     return m.group(1)
         return None
-    cross = tail_ptr(con(port, f'props 0x{hud} Crosshair'), '0x0378 Crosshair ')
+    cross = tail_ptr(con(port, f'props 0x{hud} Crosshair'), 'Crosshair')
     equip = tail_ptr(con(port, f'props 0x{hud} PrimariesAndDevices'), 'PrimariesAndDevices')
-    wc = tail_ptr(con(port, f'props 0x{equip} WeaponComponent'), '0x0398') if equip else None
+    wc = tail_ptr(con(port, f'props 0x{equip} WeaponComponent'), 'WeaponComponent') if equip else None
     return dict(hud=hud, cross=cross, equip=equip, wc=wc)
 
 
 def sample(port, w):
     """The three numbers that should move together."""
-    idx = re.search(r'\+0x08D0\s+(-?\d+)', con(port, f'peek 0x{w["wc"]} 8D0 1 d'))
+    idx = re.search(rf'\+0x{SLOT_OFF:04X}\s+(-?\d+)', con(port, f'peek 0x{w["wc"]} {SLOT_OFF:X} 1 d'))
     cur = re.search(r'CurrentSlotIndex\s+\w+\s+=\s+(-?\d+)', con(port, f'props 0x{w["equip"]} CurrentSlotIndex'))
     cat = re.search(r'(cat_\w+)', con(port, f'props 0x{w["cross"]} WeaponCategory'))
     return dict(equipped=idx.group(1) if idx else '?',

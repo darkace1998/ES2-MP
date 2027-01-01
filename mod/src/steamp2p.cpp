@@ -113,10 +113,6 @@ static void* SteamSubsystem() {
     void** sp = Rva<void*>(es2rva::FOnlineFactorySteam_SteamSingleton);
     return sp ? *sp : nullptr;
 }
-static void* SteamSockets() {
-    void** sp = Rva<void*>(es2rva::FSocketSubsystemSteam_SocketSingleton);
-    return sp ? *sp : nullptr;
-}
 static void* SessionInterface() {
     void* s = SteamSubsystem();
     return s ? *reinterpret_cast<void**>(reinterpret_cast<char*>(s) + es2off::FOnlineSubsystemSteam::SessionInterface) : nullptr;
@@ -154,7 +150,7 @@ static uint64_t LocalSteamIdViaOSS() {
 // Steam delivers a join that targets a RUNNING game as GameRichPresenceJoinRequested_t, carrying the
 // connect string we published as rich presence (see SetConnectPresence). UE's Steam subsystem receives it
 // in FOnlineAsyncTaskManagerSteam::OnInviteAccepted -- (this, callback*), the string at +8, verified at
-// 0x52B4C7B -- and ES2 does nothing with the result. That handler runs from SteamAPI_RunCallbacks on the
+// 0x58C7763 -- and ES2 does nothing with the result. That handler runs from SteamAPI_RunCallbacks on the
 // online thread, so it only records the string; menu.cpp picks it up on the game thread.
 using Fn_OnInviteAccepted = void (*)(void* self, const void* callback);
 static Fn_OnInviteAccepted o_OnInviteAccepted = nullptr;
@@ -201,7 +197,6 @@ static void CmdSteam(const console::Args& a, std::string& out) {
     }
 
     void* sub = SteamSubsystem();
-    void* sock = SteamSockets();
     out += "--- Steam transport self-check ---\n";
     out += Format("1. FOnlineSubsystemSteam           : %s\n", sub ? "alive" : "NULL (Steam transport unavailable; stay on IpNetDriver)");
     if (sub) {
@@ -210,26 +205,19 @@ static void CmdSteam(const console::Args& a, std::string& out) {
         out += Format("   session interface              : %p\n", SessionInterface());
         out += Format("   identity interface             : %p\n", IdentityInterface());
     }
-    out += Format("2. FSocketSubsystemSteam singleton : %s\n", sock ? "registered" : "NULL (CreateSteamSocketSubsystem did not run)");
+    out += "2. Steam socket subsystem          : not in this game build (no Steam P2P transport)\n";
     uint64_t id = LocalSteamId();
-    if (id) out += Format("3. this machine's SteamID64        : %llu\n   join address                   : steam.%llu:%d\n",
-                          (unsigned long long)id, (unsigned long long)id, travel::ListenPort());
+    if (id) out += Format("3. this machine's SteamID64        : %llu\n", (unsigned long long)id);
     else    out += "3. this machine's SteamID64        : (unavailable)\n";
 
     UWorld* w = GetWorld();
     UNetDriver* nd = GetNetDriver(w);
     std::string ndClass = nd ? ue::GetObjectClassName((UObject*)nd) : std::string("(none)");
     out += Format("4. active net driver               : %s\n", ndClass.c_str());
-    if (nd && ndClass == "SteamNetDriver") {
-        // bIsPassthrough set means it silently degraded to plain UDP
-        bool passthrough = UE_FIELD(uint8_t, nd, es2off::USteamNetDriver::bIsPassthrough) != 0;
-        out += Format("   transport                      : %s\n", passthrough ? "PASSTHROUGH (plain UDP, not Steam P2P)" : "real Steam P2P");
-    }
     out += Format("5. P2P accept gate                 : hosting=%d, forced-open %llu time(s)\n",
                   (int)g_hosting, (unsigned long long)g_gateOpened);
     out += Format("6. join requests while running     : %llu\n", (unsigned long long)g_joinRequests);
-    out += "\nTo host over Steam:  netdriver steam ; steam host 1 ; listen 7777\n";
-    out += "A partner then runs: connect steam.<your SteamID64>:7777   (you must be Steam friends)\n";
+    out += "\nSteam P2P is unavailable in this game build. Host with: listen 7777 ; a partner runs: connect <ip>:7777\n";
 }
 
 void Register() {

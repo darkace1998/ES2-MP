@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A co-op multiplayer mod for Everspace 2 (UE 5.5.4, single-player, Steam appid 1128920), developed on
+A co-op multiplayer mod for Everspace 2 (UE 5.6.1, single-player, Steam appid 1128920), developed on
 Linux/Proton. It is a Windows x64 `dwmapi.dll` proxy cross-compiled from Linux with zig, loaded into
 `ES2-Win64-Shipping.exe`, that inline-hooks engine/game functions at addresses taken from the game's
 shipped full PDB. Design: host-authoritative listen server using UE's native actor replication; the mod

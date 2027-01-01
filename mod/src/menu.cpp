@@ -369,7 +369,7 @@ static std::string SlotLabel(int i) {
     std::string name = coop::RosterName(i);
     if (name.empty() && i == players::LocalId()) name = coop::LocalPlayerName();
     if (!name.empty()) return Format("%d.  %s", i + 1, name.c_str());
-    return Format("%d.  + INVITE FRIEND", i + 1);
+    return Format(steamp2p::kHasTransport ? "%d.  + INVITE FRIEND" : "%d.  OPEN", i + 1);
 }
 
 static void SetSlotVisible(UObject* w, bool on) {
@@ -468,6 +468,8 @@ static void OnSlotClicked(int i) {
     // An invitee is about to JOIN someone else's session: arming hosting here too made the next map
     // run `connect` and `listen` back to back, and advertised this machine's own address to friends.
     if (!g_pendingJoin.empty()) { LOGF("[menu] lobby slot %d clicked while joining %s — invites are the host's job", i + 1, g_pendingJoin.c_str()); return; }
+    // A Steam invite would advertise an address nothing can connect to; hosting stays on IP.
+    if (!steamp2p::kHasTransport) { LOGF("[menu] lobby slot %d clicked: Steam invites are unavailable in this game build, join by LAN or IP", i + 1); return; }
     // Hosting has to be armed for the connect string to mean anything to the friend who accepts.
     if (coop::CurrentRole() == coop::Role::None) g_armHost = true;
     // Inviting over Steam is the one moment we know the join will arrive as Steam P2P, so this is where

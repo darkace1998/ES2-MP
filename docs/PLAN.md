@@ -6,8 +6,8 @@ _Last updated: 2026-08-19_
 
 | Item | Value |
 |---|---|
-| Game | EVERSPACE™ 2, Steam appid 1128920, build 18856734 |
-| Engine | **Unreal Engine 5.5.4** (custom Rockfish branch "ES2WinSteamShippingCE") |
+| Game | EVERSPACE™ 2, Steam appid 1128920, build 25503461 (originally 18856734) |
+| Engine | **Unreal Engine 5.6.1** (originally 5.5.4) (custom Rockfish branch "ES2WinSteamShippingCE") |
 | Install | `~/.local/share/Steam/steamapps/common/EVERSPACE™ 2/` |
 | Exe | `ES2/Binaries/Win64/ES2-Win64-Shipping.exe` (169 MB, x64, imagebase 0x140000000) |
 | **PDB** | `ES2/Binaries/Win64/ES2-Win64-Shipping.pdb` — **1.8 GB, full, unstripped** (types + globals + publics). Every function RVA and every class layout is available. |

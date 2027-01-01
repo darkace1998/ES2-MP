@@ -2,6 +2,15 @@
 #pragma once
 #include <cstdint>
 namespace es2off {
+  namespace UHUDMarkerDefaultWidget {
+    constexpr uint32_t __size = 2064;
+    constexpr uint32_t CachedSpeakerIndicator = 0x7D0; // UUserWidget * (size 8) from UHUDMarkerDefaultWidget
+    constexpr uint32_t CachedMarkerBG = 0x7D8; // UWidget * (size 8) from UHUDMarkerDefaultWidget
+    constexpr uint32_t CachedItemGradeEffect = 0x7E0; // UWidget * (size 8) from UHUDMarkerDefaultWidget
+    constexpr uint32_t CachedLocationRiskiness = 0x7E8; // UWidget * (size 8) from UHUDMarkerDefaultWidget
+    constexpr uint32_t CachedInfluenceIndicator = 0x7F0; // UWidget * (size 8) from UHUDMarkerDefaultWidget
+    constexpr uint32_t CachedIsElite = 0x7F8; // bool (size 1) from UHUDMarkerDefaultWidget
+  }
   namespace UObjectBase {
     constexpr uint32_t __size = 40;
     constexpr uint32_t ObjectFlags = 0x8; // EObjectFlags (size 4) from UObjectBase
@@ -143,9 +152,9 @@ namespace es2off {
     constexpr uint32_t VerticalAlignment = 0x51; // TEnumAsByte<enum EVerticalAlignment> (size 1) from UVerticalBoxSlot
   }
   namespace UEngine {
-    constexpr uint32_t __size = 4592;
-    constexpr uint32_t GameViewport = 0xBD0; // TObjectPtr<UGameViewportClient> (size 8) from UEngine
-    constexpr uint32_t NetDriverDefinitions = 0x1088; // TArray<FNetDriverDefinition,TSizedDefaultAllocator<32> > (size 16) from UEngine
+    constexpr uint32_t __size = 4672;
+    constexpr uint32_t GameViewport = 0xC10; // TObjectPtr<UGameViewportClient> (size 8) from UEngine
+    constexpr uint32_t NetDriverDefinitions = 0x10C0; // TArray<FNetDriverDefinition,TSizedDefaultAllocator<32> > (size 16) from UEngine
   }
   namespace FNetDriverDefinition {
     constexpr uint32_t __size = 28;
@@ -159,30 +168,31 @@ namespace es2off {
     constexpr uint32_t Next = 0x28; // UField * (size 8) from UField
   }
   namespace UGameEngine {
-    constexpr uint32_t __size = 4680;
-    constexpr uint32_t GameInstance = 0x11F8; // TObjectPtr<UGameInstance> (size 8) from UGameEngine
+    constexpr uint32_t __size = 4760;
+    constexpr uint32_t GameInstance = 0x1248; // TObjectPtr<UGameInstance> (size 8) from UGameEngine
   }
   namespace UWorldProxy {
     constexpr uint32_t __size = 8;
     constexpr uint32_t World = 0x0; // UWorld * (size 8) from UWorldProxy
   }
   namespace UWorld {
-    constexpr uint32_t __size = 2312;
+    constexpr uint32_t __size = 2536;
     constexpr uint32_t PersistentLevel = 0x30; // TObjectPtr<ULevel> (size 8) from UWorld
     constexpr uint32_t NetDriver = 0x38; // TObjectPtr<UNetDriver> (size 8) from UWorld
-    constexpr uint32_t DemoNetDriver = 0xF0; // TObjectPtr<UDemoNetDriver> (size 8) from UWorld
-    constexpr uint32_t AuthorityGameMode = 0x158; // TObjectPtr<AGameModeBase> (size 8) from UWorld
-    constexpr uint32_t GameState = 0x160; // TObjectPtr<AGameStateBase> (size 8) from UWorld
-    constexpr uint32_t OwningGameInstance = 0x1D8; // TObjectPtr<UGameInstance> (size 8) from UWorld
-    constexpr uint32_t Levels = 0x178; // TArray<TObjectPtr<ULevel>,TSizedDefaultAllocator<32> > (size 16) from UWorld
-    constexpr uint32_t ActiveLevelCollectionIndex = 0x198; // int (size 4) from UWorld
-    constexpr uint32_t URL = 0x5A0; // FURL (size 104) from UWorld
-    constexpr uint32_t bIsWorldInitialized = 0x13B; // unsigned char : 1 @bit6 (size 1) from UWorld
-    constexpr uint32_t OriginLocation = 0x6E8; // UE::Math::TIntVector3<int> (size 12) from UWorld
-    constexpr uint32_t bBegunPlay = 0x13D; // unsigned char : 1 @bit0 (size 1) from UWorld
+    constexpr uint32_t DemoNetDriver = 0x140; // TObjectPtr<UDemoNetDriver> (size 8) from UWorld
+    constexpr uint32_t AuthorityGameMode = 0x1A8; // TObjectPtr<AGameModeBase> (size 8) from UWorld
+    constexpr uint32_t GameState = 0x1B0; // TObjectPtr<AGameStateBase> (size 8) from UWorld
+    constexpr uint32_t OwningGameInstance = 0x228; // TObjectPtr<UGameInstance> (size 8) from UWorld
+    constexpr uint32_t Levels = 0x1C8; // TArray<TObjectPtr<ULevel>,TSizedDefaultAllocator<32> > (size 16) from UWorld
+    constexpr uint32_t ActiveLevelCollectionIndex = 0x1E8; // int (size 4) from UWorld
+    constexpr uint32_t URL = 0x680; // FURL (size 104) from UWorld
+    constexpr uint32_t bIsWorldInitialized = 0x18B; // unsigned char : 1 @bit6 (size 1) from UWorld
+    constexpr uint32_t OriginLocation = 0x7C8; // UE::Math::TIntVector3<int> (size 12) from UWorld
+    constexpr uint32_t bBegunPlay = 0x18D; // unsigned char : 1 @bit0 (size 1) from UWorld
+    constexpr uint32_t DeltaTimeSeconds = 0x7BC; // float (size 4) from UWorld
   }
   namespace ULevel {
-    constexpr uint32_t __size = 800;
+    constexpr uint32_t __size = 984;
     constexpr uint32_t Actors = 0xA0; // TArray<TObjectPtr<AActor>,TSizedDefaultAllocator<32> > (size 16) from ULevel
     constexpr uint32_t OwningWorld = 0xC0; // TObjectPtr<UWorld> (size 8) from ULevel
   }
@@ -206,7 +216,7 @@ namespace es2off {
     constexpr uint32_t LastRemoteURL = 0x128; // FURL (size 104) from FWorldContext
   }
   namespace AActor {
-    constexpr uint32_t __size = 680;
+    constexpr uint32_t __size = 808;
     constexpr uint32_t Owner = 0x158; // TObjectPtr<AActor> (size 8) from AActor
     constexpr uint32_t RemoteRole = 0x60; // TEnumAsByte<enum ENetRole> (size 1) from AActor
     constexpr uint32_t Role = 0x168; // TEnumAsByte<enum ENetRole> (size 1) from AActor
@@ -218,15 +228,15 @@ namespace es2off {
     constexpr uint32_t RootComponent = 0x1B8; // TObjectPtr<USceneComponent> (size 8) from AActor
     constexpr uint32_t Instigator = 0x1A0; // TObjectPtr<APawn> (size 8) from AActor
     constexpr uint32_t Children = 0x1A8; // TArray<TObjectPtr<AActor>,TSizedDefaultAllocator<32> > (size 16) from AActor
-    constexpr uint32_t OwnedComponents = 0x230; // TSet<TObjectPtr<UActorComponent>,DefaultKeyFuncs<TObjectPtr<UActorComponent>,0>,FDefaultSetAllocator> (size 80) from AActor
+    constexpr uint32_t OwnedComponents = 0x2A0; // TSet<TObjectPtr<UActorComponent>,DefaultKeyFuncs<TObjectPtr<UActorComponent>,0>,FDefaultSetAllocator> (size 80) from AActor
     constexpr uint32_t InitialLifeSpan = 0x64; // float (size 4) from AActor
     constexpr uint32_t NetCullDistanceSquared = 0x184; // float (size 4) from AActor
     constexpr uint32_t NetTag = 0x180; // int (size 4) from AActor
     constexpr uint32_t NetDormancy = 0x169; // TEnumAsByte<enum ENetDormancy> (size 1) from AActor
     constexpr uint32_t bActorInitialized = 0x5C; // unsigned char : 1 @bit1 (size 1) from AActor
-    constexpr uint32_t bActorIsBeingDestroyed = 0x5D; // unsigned char : 1 @bit0 (size 1) from AActor
-    constexpr uint32_t ActorHasBegunPlay = 0x5D; // AActor::EActorBeginPlayState : 2 @bit2 (size 1) from AActor
-    constexpr uint32_t bActorIsBeingDestroyed_off = 0x5D; constexpr uint32_t bActorIsBeingDestroyed_mask = 0x1; // unsigned char : 1 @bit0 from AActor
+    constexpr uint32_t bActorIsBeingDestroyed = 0x5D; // unsigned char : 1 @bit1 (size 1) from AActor
+    constexpr uint32_t ActorHasBegunPlay = 0x5D; // AActor::EActorBeginPlayState : 2 @bit3 (size 1) from AActor
+    constexpr uint32_t bActorIsBeingDestroyed_off = 0x5D; constexpr uint32_t bActorIsBeingDestroyed_mask = 0x2; // unsigned char : 1 @bit1 from AActor
     constexpr uint32_t bActorInitialized_off = 0x5C; constexpr uint32_t bActorInitialized_mask = 0x2; // unsigned char : 1 @bit1 from AActor
     constexpr uint32_t bReplicates_off = 0x5B; constexpr uint32_t bReplicates_mask = 0x8; // unsigned char : 1 @bit3 from AActor
     constexpr uint32_t bReplicateMovement_off = 0x58; constexpr uint32_t bReplicateMovement_mask = 0x10; // unsigned char : 1 @bit4 from AActor
@@ -239,72 +249,72 @@ namespace es2off {
     constexpr uint32_t bTearOff_off = 0x59; constexpr uint32_t bTearOff_mask = 0x1; // unsigned char : 1 @bit0 from AActor
     constexpr uint32_t bExchangedRoles_off = 0x59; constexpr uint32_t bExchangedRoles_mask = 0x4; // unsigned char : 1 @bit2 from AActor
     constexpr uint32_t bHasFinishedSpawning_off = 0x5C; constexpr uint32_t bHasFinishedSpawning_mask = 0x1; // unsigned char : 1 @bit0 from AActor
-    constexpr uint32_t bActorEnableCollision_off = 0x5C; constexpr uint32_t bActorEnableCollision_mask = 0x80; // unsigned char : 1 @bit7 from AActor
+    constexpr uint32_t bActorEnableCollision_off = 0x5D; constexpr uint32_t bActorEnableCollision_mask = 0x1; // unsigned char : 1 @bit0 from AActor
     constexpr uint32_t bCanBeDamaged_off = 0x5A; constexpr uint32_t bCanBeDamaged_mask = 0x4; // unsigned char : 1 @bit2 from AActor
     constexpr uint32_t bReplicateUsingRegisteredSubObjectList_off = 0x5B; constexpr uint32_t bReplicateUsingRegisteredSubObjectList_mask = 0x80; // unsigned char : 1 @bit7 from AActor
   }
   namespace APawn {
-    constexpr uint32_t __size = 808;
-    constexpr uint32_t Controller = 0x2D8; // TObjectPtr<AController> (size 8) from APawn
-    constexpr uint32_t PlayerState = 0x2C8; // TObjectPtr<APlayerState> (size 8) from APawn
-    constexpr uint32_t LastHitBy = 0x2D0; // TObjectPtr<AController> (size 8) from APawn
-    constexpr uint32_t AIControllerClass = 0x2C0; // TSubclassOf<AController> (size 8) from APawn
-    constexpr uint32_t bUseControllerRotationPitch_off = 0x2B0; constexpr uint32_t bUseControllerRotationPitch_mask = 0x1; // unsigned : 1 @bit0 from APawn
-    constexpr uint32_t bCanAffectNavigationGeneration_off = 0x2B0; constexpr uint32_t bCanAffectNavigationGeneration_mask = 0x8; // unsigned : 1 @bit3 from APawn
+    constexpr uint32_t __size = 936;
+    constexpr uint32_t Controller = 0x358; // TObjectPtr<AController> (size 8) from APawn
+    constexpr uint32_t PlayerState = 0x348; // TObjectPtr<APlayerState> (size 8) from APawn
+    constexpr uint32_t LastHitBy = 0x350; // TObjectPtr<AController> (size 8) from APawn
+    constexpr uint32_t AIControllerClass = 0x340; // TSubclassOf<AController> (size 8) from APawn
+    constexpr uint32_t bUseControllerRotationPitch_off = 0x330; constexpr uint32_t bUseControllerRotationPitch_mask = 0x1; // unsigned : 1 @bit0 from APawn
+    constexpr uint32_t bCanAffectNavigationGeneration_off = 0x330; constexpr uint32_t bCanAffectNavigationGeneration_mask = 0x8; // unsigned : 1 @bit3 from APawn
   }
   namespace AController {
-    constexpr uint32_t __size = 832;
-    constexpr uint32_t Pawn = 0x2E8; // TObjectPtr<APawn> (size 8) from AController
-    constexpr uint32_t PlayerState = 0x2B0; // TObjectPtr<APlayerState> (size 8) from AController
-    constexpr uint32_t Character = 0x2F8; // TObjectPtr<ACharacter> (size 8) from AController
-    constexpr uint32_t ControlRotation = 0x320; // UE::Math::TRotator<double> (size 24) from AController
+    constexpr uint32_t __size = 960;
+    constexpr uint32_t Pawn = 0x368; // TObjectPtr<APawn> (size 8) from AController
+    constexpr uint32_t PlayerState = 0x330; // TObjectPtr<APlayerState> (size 8) from AController
+    constexpr uint32_t Character = 0x378; // TObjectPtr<ACharacter> (size 8) from AController
+    constexpr uint32_t ControlRotation = 0x3A0; // UE::Math::TRotator<double> (size 24) from AController
   }
   namespace APlayerController {
-    constexpr uint32_t __size = 2136;
-    constexpr uint32_t Player = 0x348; // TObjectPtr<UPlayer> (size 8) from APlayerController
-    constexpr uint32_t AcknowledgedPawn = 0x350; // TObjectPtr<APawn> (size 8) from APlayerController
-    constexpr uint32_t PlayerCameraManager = 0x360; // TObjectPtr<APlayerCameraManager> (size 8) from APlayerController
-    constexpr uint32_t MyHUD = 0x358; // TObjectPtr<AHUD> (size 8) from APlayerController
-    constexpr uint32_t NetConnection = 0x520; // TObjectPtr<UNetConnection> (size 8) from APlayerController
-    constexpr uint32_t PendingSwapConnection = 0x518; // TObjectPtr<UNetConnection> (size 8) from APlayerController
-    constexpr uint32_t PlayerInput = 0x420; // TObjectPtr<UPlayerInput> (size 8) from APlayerController
-    constexpr uint32_t CheatManager = 0x410; // TObjectPtr<UCheatManager> (size 8) from APlayerController
-    constexpr uint32_t CheatClass = 0x418; // TSubclassOf<UCheatManager> (size 8) from APlayerController
+    constexpr uint32_t __size = 1976;
+    constexpr uint32_t Player = 0x3C8; // TObjectPtr<UPlayer> (size 8) from APlayerController
+    constexpr uint32_t AcknowledgedPawn = 0x3D0; // TObjectPtr<APawn> (size 8) from APlayerController
+    constexpr uint32_t PlayerCameraManager = 0x3E0; // TObjectPtr<APlayerCameraManager> (size 8) from APlayerController
+    constexpr uint32_t MyHUD = 0x3D8; // TObjectPtr<AHUD> (size 8) from APlayerController
+    constexpr uint32_t NetConnection = 0x5A0; // TObjectPtr<UNetConnection> (size 8) from APlayerController
+    constexpr uint32_t PendingSwapConnection = 0x598; // TObjectPtr<UNetConnection> (size 8) from APlayerController
+    constexpr uint32_t PlayerInput = 0x4A0; // TObjectPtr<UPlayerInput> (size 8) from APlayerController
+    constexpr uint32_t CheatManager = 0x490; // TObjectPtr<UCheatManager> (size 8) from APlayerController
+    constexpr uint32_t CheatClass = 0x498; // TSubclassOf<UCheatManager> (size 8) from APlayerController
   }
   namespace APlayerState {
-    constexpr uint32_t __size = 864;
-    constexpr uint32_t PlayerId = 0x2AC; // int (size 4) from APlayerState
-    constexpr uint32_t PlayerNamePrivate = 0x340; // FString (size 16) from APlayerState
-    constexpr uint32_t bIsABot = 0x2B2; // unsigned char : 1 @bit3 (size 1) from APlayerState
-    constexpr uint32_t bOnlySpectator = 0x2B2; // unsigned char : 1 @bit2 (size 1) from APlayerState
-    constexpr uint32_t UniqueId = 0x2B8; // FUniqueNetIdRepl (size 48) from APlayerState
+    constexpr uint32_t __size = 992;
+    constexpr uint32_t PlayerId = 0x32C; // int (size 4) from APlayerState
+    constexpr uint32_t PlayerNamePrivate = 0x3C0; // FString (size 16) from APlayerState
+    constexpr uint32_t bIsABot = 0x332; // unsigned char : 1 @bit3 (size 1) from APlayerState
+    constexpr uint32_t bOnlySpectator = 0x332; // unsigned char : 1 @bit2 (size 1) from APlayerState
+    constexpr uint32_t UniqueId = 0x338; // FUniqueNetIdRepl (size 48) from APlayerState
   }
   namespace AGameSession {
-    constexpr uint32_t __size = 720;
-    constexpr uint32_t MaxSpectators = 0x2A8; // int (size 4) from AGameSession
-    constexpr uint32_t MaxPlayers = 0x2AC; // int (size 4) from AGameSession
-    constexpr uint32_t MaxPartySize = 0x2B0; // int (size 4) from AGameSession
+    constexpr uint32_t __size = 848;
+    constexpr uint32_t MaxSpectators = 0x328; // int (size 4) from AGameSession
+    constexpr uint32_t MaxPlayers = 0x32C; // int (size 4) from AGameSession
+    constexpr uint32_t MaxPartySize = 0x330; // int (size 4) from AGameSession
   }
   namespace AGameModeBase {
-    constexpr uint32_t __size = 832;
-    constexpr uint32_t GameSessionClass = 0x2B8; // TSubclassOf<AGameSession> (size 8) from AGameModeBase
-    constexpr uint32_t GameStateClass = 0x2C0; // TSubclassOf<AGameStateBase> (size 8) from AGameModeBase
-    constexpr uint32_t PlayerControllerClass = 0x2C8; // TSubclassOf<APlayerController> (size 8) from AGameModeBase
-    constexpr uint32_t PlayerStateClass = 0x2D0; // TSubclassOf<APlayerState> (size 8) from AGameModeBase
-    constexpr uint32_t HUDClass = 0x2D8; // TSubclassOf<AHUD> (size 8) from AGameModeBase
-    constexpr uint32_t DefaultPawnClass = 0x2E0; // TSubclassOf<APawn> (size 8) from AGameModeBase
-    constexpr uint32_t SpectatorClass = 0x2E8; // TSubclassOf<ASpectatorPawn> (size 8) from AGameModeBase
-    constexpr uint32_t ReplaySpectatorPlayerControllerClass = 0x2F0; // TSubclassOf<APlayerController> (size 8) from AGameModeBase
-    constexpr uint32_t ServerStatReplicatorClass = 0x2F8; // TSubclassOf<AServerStatReplicator> (size 8) from AGameModeBase
-    constexpr uint32_t GameSession = 0x300; // TObjectPtr<AGameSession> (size 8) from AGameModeBase
-    constexpr uint32_t GameState = 0x308; // TObjectPtr<AGameStateBase> (size 8) from AGameModeBase
-    constexpr uint32_t OptionsString = 0x2A8; // FString (size 16) from AGameModeBase
-    constexpr uint32_t bUseSeamlessTravel = 0x328; // unsigned : 1 @bit0 (size 4) from AGameModeBase
-    constexpr uint32_t bStartPlayersAsSpectators = 0x328; // unsigned : 1 @bit1 (size 4) from AGameModeBase
-    constexpr uint32_t bPauseable = 0x328; // unsigned : 1 @bit2 (size 4) from AGameModeBase
+    constexpr uint32_t __size = 960;
+    constexpr uint32_t GameSessionClass = 0x338; // TSubclassOf<AGameSession> (size 8) from AGameModeBase
+    constexpr uint32_t GameStateClass = 0x340; // TSubclassOf<AGameStateBase> (size 8) from AGameModeBase
+    constexpr uint32_t PlayerControllerClass = 0x348; // TSubclassOf<APlayerController> (size 8) from AGameModeBase
+    constexpr uint32_t PlayerStateClass = 0x350; // TSubclassOf<APlayerState> (size 8) from AGameModeBase
+    constexpr uint32_t HUDClass = 0x358; // TSubclassOf<AHUD> (size 8) from AGameModeBase
+    constexpr uint32_t DefaultPawnClass = 0x360; // TSubclassOf<APawn> (size 8) from AGameModeBase
+    constexpr uint32_t SpectatorClass = 0x368; // TSubclassOf<ASpectatorPawn> (size 8) from AGameModeBase
+    constexpr uint32_t ReplaySpectatorPlayerControllerClass = 0x370; // TSubclassOf<APlayerController> (size 8) from AGameModeBase
+    constexpr uint32_t ServerStatReplicatorClass = 0x378; // TSubclassOf<AServerStatReplicator> (size 8) from AGameModeBase
+    constexpr uint32_t GameSession = 0x380; // TObjectPtr<AGameSession> (size 8) from AGameModeBase
+    constexpr uint32_t GameState = 0x388; // TObjectPtr<AGameStateBase> (size 8) from AGameModeBase
+    constexpr uint32_t OptionsString = 0x328; // FString (size 16) from AGameModeBase
+    constexpr uint32_t bUseSeamlessTravel = 0x3A8; // unsigned : 1 @bit0 (size 4) from AGameModeBase
+    constexpr uint32_t bStartPlayersAsSpectators = 0x3A8; // unsigned : 1 @bit1 (size 4) from AGameModeBase
+    constexpr uint32_t bPauseable = 0x3A8; // unsigned : 1 @bit2 (size 4) from AGameModeBase
   }
   namespace UNetDriver {
-    constexpr uint32_t __size = 2256;
+    constexpr uint32_t __size = 2288;
     constexpr uint32_t GuidCache = 0x1B8; // TSharedPtr<FNetGUIDCache,1> (size 16) from UNetDriver
     constexpr uint32_t NetDriverName = 0x200; // FName (size 8) from UNetDriver
     constexpr uint32_t ClientConnections = 0xF8; // TArray<TObjectPtr<UNetConnection>,TSizedDefaultAllocator<32> > (size 16) from UNetDriver
@@ -318,7 +328,7 @@ namespace es2off {
     constexpr uint32_t NetServerMaxTickRate = 0xA0; // int (size 4) from UNetDriver
   }
   namespace UNetConnection {
-    constexpr uint32_t __size = 7648;
+    constexpr uint32_t __size = 7728;
     constexpr uint32_t Children = 0x48; // TArray<TObjectPtr<UChildConnection>,TSizedDefaultAllocator<32> > (size 16) from UNetConnection
     constexpr uint32_t Driver = 0x58; // TObjectPtr<UNetDriver> (size 8) from UNetConnection
     constexpr uint32_t PackageMap = 0x68; // TObjectPtr<UPackageMap> (size 8) from UNetConnection
@@ -348,7 +358,7 @@ namespace es2off {
     constexpr uint32_t __size = 16;
   }
   namespace FActorSpawnParameters {
-    constexpr uint32_t __size = 128;
+    constexpr uint32_t __size = 112;
     constexpr uint32_t Name = 0x0; // FName (size 8) from FActorSpawnParameters
     constexpr uint32_t Template = 0x8; // AActor * (size 8) from FActorSpawnParameters
     constexpr uint32_t Owner = 0x10; // AActor * (size 8) from FActorSpawnParameters
@@ -379,14 +389,14 @@ namespace es2off {
     constexpr uint32_t ServerPhysicsHandle = 0x80; // int (size 4) from FRepMovement
   }
   namespace USceneComponent {
-    constexpr uint32_t __size = 560;
-    constexpr uint32_t AttachParent = 0xB0; // TObjectPtr<USceneComponent> (size 8) from USceneComponent
-    constexpr uint32_t AttachChildren = 0xC8; // TArray<TObjectPtr<USceneComponent>,TSizedDefaultAllocator<32> > (size 16) from USceneComponent
-    constexpr uint32_t RelativeLocation = 0x128; // UE::Math::TVector<double> (size 24) from USceneComponent
-    constexpr uint32_t RelativeRotation = 0x140; // UE::Math::TRotator<double> (size 24) from USceneComponent
-    constexpr uint32_t RelativeScale3D = 0x158; // UE::Math::TVector<double> (size 24) from USceneComponent
-    constexpr uint32_t ComponentVelocity = 0x170; // UE::Math::TVector<double> (size 24) from USceneComponent
-    constexpr uint32_t bAbsoluteLocation = 0x188; // unsigned char : 1 @bit2 (size 1) from USceneComponent
+    constexpr uint32_t __size = 576;
+    constexpr uint32_t AttachParent = 0xC8; // TObjectPtr<USceneComponent> (size 8) from USceneComponent
+    constexpr uint32_t AttachChildren = 0xE0; // TArray<TObjectPtr<USceneComponent>,TSizedDefaultAllocator<32> > (size 16) from USceneComponent
+    constexpr uint32_t RelativeLocation = 0x140; // UE::Math::TVector<double> (size 24) from USceneComponent
+    constexpr uint32_t RelativeRotation = 0x158; // UE::Math::TRotator<double> (size 24) from USceneComponent
+    constexpr uint32_t RelativeScale3D = 0x170; // UE::Math::TVector<double> (size 24) from USceneComponent
+    constexpr uint32_t ComponentVelocity = 0x188; // UE::Math::TVector<double> (size 24) from USceneComponent
+    constexpr uint32_t bAbsoluteLocation = 0x1A0; // unsigned char : 1 @bit2 (size 1) from USceneComponent
   }
   namespace UPlayer {
     constexpr uint32_t __size = 72;
@@ -401,41 +411,41 @@ namespace es2off {
     constexpr uint32_t ControllerId = 0xE0; // int (size 4) from ULocalPlayer
   }
   namespace UHealthComponent {
-    constexpr uint32_t __size = 1336;
-    constexpr uint32_t HitpointRatio = 0xB0; // float (size 4) from UHitpointComponent
-    constexpr uint32_t MinHitpointRatio = 0x22C; // float (size 4) from UHitpointComponent
-    constexpr uint32_t BonusHitpointRatio = 0x230; // float (size 4) from UHitpointComponent
-    constexpr uint32_t CannotDeplete = 0x238; // bool (size 1) from UHitpointComponent
+    constexpr uint32_t __size = 1384;
+    constexpr uint32_t HitpointRatio = 0xC8; // float (size 4) from UHitpointComponent
+    constexpr uint32_t MinHitpointRatio = 0x244; // float (size 4) from UHitpointComponent
+    constexpr uint32_t BonusHitpointRatio = 0x248; // float (size 4) from UHitpointComponent
+    constexpr uint32_t CannotDeplete = 0x250; // bool (size 1) from UHitpointComponent
   }
   namespace AESPawn {
-    constexpr uint32_t __size = 4912;
-    constexpr uint32_t XP = 0x3B8; // UXPComponent * (size 8) from AESPawn
-    constexpr uint32_t LootDrop = 0x3A8; // ULootDropComponent * (size 8) from AESPawn
-    constexpr uint32_t bIsPlayerPawn = 0x10C1; // bool (size 1) from AESPawn
-    constexpr uint32_t ShipData = 0x4B8; // FShipData (size 976) from AESPawn
-    constexpr uint32_t bGetShipModulesFromShipData = 0x8B8; // bool (size 1) from AESPawn
-    constexpr uint32_t bGetShipColorsFromShipData = 0x9D8; // bool (size 1) from AESPawn
-    constexpr uint32_t bGetDecalsFromShipData = 0xA78; // bool (size 1) from AESPawn
-    constexpr uint32_t ShipMovement = 0x378; // UShipMovementComponent * (size 8) from AESPawn
-    constexpr uint32_t JumpDrive = 0x3B0; // UJumpDriveComponent * (size 8) from AESPawn
+    constexpr uint32_t __size = 5040;
+    constexpr uint32_t XP = 0x438; // UXPComponent * (size 8) from AESPawn
+    constexpr uint32_t LootDrop = 0x428; // ULootDropComponent * (size 8) from AESPawn
+    constexpr uint32_t bIsPlayerPawn = 0x1141; // bool (size 1) from AESPawn
+    constexpr uint32_t ShipData = 0x538; // FShipData (size 976) from AESPawn
+    constexpr uint32_t bGetShipModulesFromShipData = 0x938; // bool (size 1) from AESPawn
+    constexpr uint32_t bGetShipColorsFromShipData = 0xA58; // bool (size 1) from AESPawn
+    constexpr uint32_t bGetDecalsFromShipData = 0xAF8; // bool (size 1) from AESPawn
+    constexpr uint32_t ShipMovement = 0x3F8; // UShipMovementComponent * (size 8) from AESPawn
+    constexpr uint32_t JumpDrive = 0x430; // UJumpDriveComponent * (size 8) from AESPawn
   }
   namespace UJumpDriveComponent {
-    constexpr uint32_t __size = 984;
-    constexpr uint32_t bIsInCruiseMode = 0x318; // bool (size 1) from UJumpDriveComponent
+    constexpr uint32_t __size = 1016;
+    constexpr uint32_t bIsInCruiseMode = 0x330; // bool (size 1) from UJumpDriveComponent
   }
   namespace AESPlayerController {
-    constexpr uint32_t __size = 3120;
+    constexpr uint32_t __size = 2960;
   }
   namespace AESGameModeBase {
-    constexpr uint32_t __size = 1432;
-    constexpr uint32_t ESPlayerPawn = 0x508; // AESPawn * (size 8) from AESGameModeBase
-    constexpr uint32_t ESPlayerController = 0x510; // AESPlayerController * (size 8) from AESGameModeBase
-    constexpr uint32_t PlayerData = 0x518; // UPlayerData * (size 8) from AESGameModeBase
+    constexpr uint32_t __size = 1568;
+    constexpr uint32_t ESPlayerPawn = 0x590; // AESPawn * (size 8) from AESGameModeBase
+    constexpr uint32_t ESPlayerController = 0x598; // AESPlayerController * (size 8) from AESGameModeBase
+    constexpr uint32_t PlayerData = 0x5A0; // UPlayerData * (size 8) from AESGameModeBase
   }
   namespace UESGameInstance {
-    constexpr uint32_t __size = 4448;
+    constexpr uint32_t __size = 4768;
     constexpr uint32_t bUseWorldOriginShifting = 0x214; // bool (size 1) from UESGameInstance
-    constexpr uint32_t WorldOriginShiftingStack = 0x1150; // int (size 4) from UESGameInstance
+    constexpr uint32_t WorldOriginShiftingStack = 0x1290; // int (size 4) from UESGameInstance
   }
   namespace FOnlineSubsystemSteam {
     constexpr uint32_t __size = 624;
@@ -447,18 +457,14 @@ namespace es2off {
     constexpr uint32_t __size = 32;
     constexpr uint32_t UniqueNetId = 0x18; // unsigned __int64 (size 8) from FUniqueNetIdSteam
   }
-  namespace USteamNetDriver {
-    constexpr uint32_t __size = 2440;
-    constexpr uint32_t bIsPassthrough = 0x980; // bool (size 1) from USteamNetDriver
-  }
   namespace UShipMovementComponent {
-    constexpr uint32_t __size = 2848;
-    constexpr uint32_t MaxSpeedForward = 0x1A0; // FAttributeAccess (size 80) from UShipMovementComponent
-    constexpr uint32_t MaxSpeedBackward = 0x1F0; // FBuffableFloat (size 64) from UShipMovementComponent
-    constexpr uint32_t MaxSpeedStrafe = 0x230; // FBuffableFloat (size 64) from UShipMovementComponent
-    constexpr uint32_t MaxSpeedHover = 0x270; // FBuffableFloat (size 64) from UShipMovementComponent
-    constexpr uint32_t StrafeHoverBackwardSpeedFactor = 0x580; // float (size 4) from UShipMovementComponent
-    constexpr uint32_t bAllowOnlyForwardBoost = 0x92C; // bool (size 1) from UShipMovementComponent
+    constexpr uint32_t __size = 2872;
+    constexpr uint32_t MaxSpeedForward = 0x1B8; // FAttributeAccess (size 80) from UShipMovementComponent
+    constexpr uint32_t MaxSpeedBackward = 0x208; // FBuffableFloat (size 64) from UShipMovementComponent
+    constexpr uint32_t MaxSpeedStrafe = 0x248; // FBuffableFloat (size 64) from UShipMovementComponent
+    constexpr uint32_t MaxSpeedHover = 0x288; // FBuffableFloat (size 64) from UShipMovementComponent
+    constexpr uint32_t StrafeHoverBackwardSpeedFactor = 0x598; // float (size 4) from UShipMovementComponent
+    constexpr uint32_t bAllowOnlyForwardBoost = 0x944; // bool (size 1) from UShipMovementComponent
   }
   namespace FAttributeAccess {
     constexpr uint32_t __size = 80;
@@ -506,24 +512,24 @@ namespace es2off {
     constexpr uint32_t bIsMission = 0x5C; // bool (size 1) from FTaskSaveGameData
   }
   namespace AMissionBase {
-    constexpr uint32_t __size = 1208;
-    constexpr uint32_t MissionTaskID = 0x2B0; // FName (size 8) from AMissionTaskBase
+    constexpr uint32_t __size = 1336;
+    constexpr uint32_t MissionTaskID = 0x330; // FName (size 8) from AMissionTaskBase
   }
   namespace AMissionTaskBase {
-    constexpr uint32_t __size = 1008;
-    constexpr uint32_t MissionTaskID = 0x2B0; // FName (size 8) from AMissionTaskBase
-    constexpr uint32_t LocationID = 0x2B8; // FName (size 8) from AMissionTaskBase
-    constexpr uint32_t StationID = 0x2C0; // FName (size 8) from AMissionTaskBase
-    constexpr uint32_t TaskState = 0x2D8; // TEnumAsByte<enum EMissionTaskState::Type> (size 1) from AMissionTaskBase
-    constexpr uint32_t bIsHidden = 0x2F1; // bool (size 1) from AMissionTaskBase
-    constexpr uint32_t ProgressValue = 0x300; // int (size 4) from AMissionTaskBase
-    constexpr uint32_t StageValue = 0x304; // int (size 4) from AMissionTaskBase
-    constexpr uint32_t TimeStamp = 0x310; // float (size 4) from AMissionTaskBase
+    constexpr uint32_t __size = 1136;
+    constexpr uint32_t MissionTaskID = 0x330; // FName (size 8) from AMissionTaskBase
+    constexpr uint32_t LocationID = 0x338; // FName (size 8) from AMissionTaskBase
+    constexpr uint32_t StationID = 0x340; // FName (size 8) from AMissionTaskBase
+    constexpr uint32_t TaskState = 0x358; // TEnumAsByte<enum EMissionTaskState::Type> (size 1) from AMissionTaskBase
+    constexpr uint32_t bIsHidden = 0x371; // bool (size 1) from AMissionTaskBase
+    constexpr uint32_t ProgressValue = 0x380; // int (size 4) from AMissionTaskBase
+    constexpr uint32_t StageValue = 0x384; // int (size 4) from AMissionTaskBase
+    constexpr uint32_t TimeStamp = 0x390; // float (size 4) from AMissionTaskBase
   }
   namespace UXPComponent {
-    constexpr uint32_t __size = 176;
-    constexpr uint32_t XP = 0xA0; // float (size 4) from UXPComponent
-    constexpr uint32_t NeededPlayerDamageRatio = 0xA8; // float (size 4) from UXPComponent
+    constexpr uint32_t __size = 200;
+    constexpr uint32_t XP = 0xB8; // float (size 4) from UXPComponent
+    constexpr uint32_t NeededPlayerDamageRatio = 0xC0; // float (size 4) from UXPComponent
   }
   namespace UGameData {
     constexpr uint32_t __size = 1120;
@@ -547,8 +553,8 @@ namespace es2off {
     constexpr uint32_t Amount = 0x19C; // int (size 4) from UItem
   }
   namespace APickupBase {
-    constexpr uint32_t __size = 976;
-    constexpr uint32_t PickupEntry = 0x378; // FPickupEntry (size 24) from APickupBase
+    constexpr uint32_t __size = 1104;
+    constexpr uint32_t PickupEntry = 0x3F8; // FPickupEntry (size 24) from APickupBase
   }
   namespace FPickupEntry {
     constexpr uint32_t __size = 24;
@@ -562,42 +568,42 @@ namespace es2off {
     constexpr uint32_t SpawnedWeapons = 0x30; // TArray<AWeaponBase *,TSizedDefaultAllocator<32> > (size 16) from FWeaponInfo
   }
   namespace UActorComponent {
-    constexpr uint32_t __size = 160;
-    constexpr uint32_t OwnerPrivate = 0x90; // AActor * (size 8) from UActorComponent
+    constexpr uint32_t __size = 184;
+    constexpr uint32_t OwnerPrivate = 0xA0; // AActor * (size 8) from UActorComponent
   }
   namespace UPrimitiveComponent {
-    constexpr uint32_t __size = 1264;
-    constexpr uint32_t BodyInstance = 0x348; // FBodyInstance (size 376) from UPrimitiveComponent
+    constexpr uint32_t __size = 1312;
+    constexpr uint32_t BodyInstance = 0x378; // FBodyInstance (size 384) from UPrimitiveComponent
   }
   namespace FBodyInstance {
-    constexpr uint32_t __size = 376;
+    constexpr uint32_t __size = 384;
     constexpr uint32_t bSimulatePhysics_off = 0x8; constexpr uint32_t bSimulatePhysics_mask = 0x1; // unsigned char : 1 @bit0 from FBodyInstanceCore
   }
   namespace UWeaponComponent {
-    constexpr uint32_t __size = 2512;
-    constexpr uint32_t WeaponSlots = 0x238; // TArray<FWeaponInfo,TSizedDefaultAllocator<32> > (size 16) from UWeaponComponent
-    constexpr uint32_t WeaponSockets = 0x258; // TArray<FName,TSizedDefaultAllocator<32> > (size 16) from UWeaponComponent
-    constexpr uint32_t WeaponCategory = 0x230; // TEnumAsByte<enum EWeaponCategory::Type> (size 1) from UWeaponComponent
-    constexpr uint32_t EquippedSlotIndex = 0x8D0; // int (size 4) from UWeaponComponent
-    constexpr uint32_t FocusLocation = 0x888; // UE::Math::TVector<double> (size 24) from UWeaponComponent
-    constexpr uint32_t ClampedNonAutoAimedFocusLocation = 0x870; // UE::Math::TVector<double> (size 24) from UWeaponComponent
-    constexpr uint32_t CurrentAutoAimTarget = 0x728; // AActor * (size 8) from UWeaponComponent
-    constexpr uint32_t LockedTarget = 0x8C0; // TWeakObjectPtr<AActor,FWeakObjectPtr> (size 8) from UWeaponComponent
-    constexpr uint32_t RemainingMissileLockTime = 0x9A0; // float (size 4) from UWeaponComponent
-    constexpr uint32_t OverrideShootAtTarget = 0x720; // TWeakObjectPtr<AActor,FWeakObjectPtr> (size 8) from UWeaponComponent
-    constexpr uint32_t bUseAutoAiming = 0x288; // bool (size 1) from UWeaponComponent
-    constexpr uint32_t bShootWeaponsAtFocusLocation = 0x26A; // bool (size 1) from UWeaponComponent
-    constexpr uint32_t FocusPointDistance = 0x280; // float (size 4) from UWeaponComponent
+    constexpr uint32_t __size = 2528;
+    constexpr uint32_t WeaponSlots = 0x248; // TArray<FWeaponInfo,TSizedDefaultAllocator<32> > (size 16) from UWeaponComponent
+    constexpr uint32_t WeaponSockets = 0x268; // TArray<FName,TSizedDefaultAllocator<32> > (size 16) from UWeaponComponent
+    constexpr uint32_t WeaponCategory = 0x240; // TEnumAsByte<enum EWeaponCategory::Type> (size 1) from UWeaponComponent
+    constexpr uint32_t EquippedSlotIndex = 0x8E0; // int (size 4) from UWeaponComponent
+    constexpr uint32_t FocusLocation = 0x898; // UE::Math::TVector<double> (size 24) from UWeaponComponent
+    constexpr uint32_t ClampedNonAutoAimedFocusLocation = 0x880; // UE::Math::TVector<double> (size 24) from UWeaponComponent
+    constexpr uint32_t CurrentAutoAimTarget = 0x738; // AActor * (size 8) from UWeaponComponent
+    constexpr uint32_t LockedTarget = 0x8D0; // TWeakObjectPtr<AActor,FWeakObjectPtr> (size 8) from UWeaponComponent
+    constexpr uint32_t RemainingMissileLockTime = 0x9B0; // float (size 4) from UWeaponComponent
+    constexpr uint32_t OverrideShootAtTarget = 0x730; // TWeakObjectPtr<AActor,FWeakObjectPtr> (size 8) from UWeaponComponent
+    constexpr uint32_t bUseAutoAiming = 0x298; // bool (size 1) from UWeaponComponent
+    constexpr uint32_t bShootWeaponsAtFocusLocation = 0x27A; // bool (size 1) from UWeaponComponent
+    constexpr uint32_t FocusPointDistance = 0x290; // float (size 4) from UWeaponComponent
   }
   namespace UDeviceComponent {
-    constexpr uint32_t __size = 512;
-    constexpr uint32_t DeviceSlots = 0xA0; // TArray<FDeviceInfo,TSizedDefaultAllocator<32> > (size 16) from UDeviceComponent
-    constexpr uint32_t SelectedDeviceIndex = 0xB0; // int (size 4) from UDeviceComponent
+    constexpr uint32_t __size = 536;
+    constexpr uint32_t DeviceSlots = 0xB8; // TArray<FDeviceInfo,TSizedDefaultAllocator<32> > (size 16) from UDeviceComponent
+    constexpr uint32_t SelectedDeviceIndex = 0xC8; // int (size 4) from UDeviceComponent
   }
   namespace UConsumableComponent {
-    constexpr uint32_t __size = 408;
-    constexpr uint32_t ConsumableSlots = 0xA0; // TArray<FConsumableInfo,TSizedDefaultAllocator<32> > (size 16) from UConsumableComponent
-    constexpr uint32_t SelectedConsumableIndex = 0xB0; // int (size 4) from UConsumableComponent
+    constexpr uint32_t __size = 432;
+    constexpr uint32_t ConsumableSlots = 0xB8; // TArray<FConsumableInfo,TSizedDefaultAllocator<32> > (size 16) from UConsumableComponent
+    constexpr uint32_t SelectedConsumableIndex = 0xC8; // int (size 4) from UConsumableComponent
   }
   namespace FDeviceInfo {
     constexpr uint32_t __size = 24;

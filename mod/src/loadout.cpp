@@ -1,6 +1,6 @@
 // Per-player ship loadout.
 //
-// ES2 builds a spawned player pawn from ONE piece of state: AESPawn::ShipData (FShipData @ +0x4B8),
+// ES2 builds a spawned player pawn from ONE piece of state: AESPawn::ShipData (FShipData @ +0x538),
 // which AESGameModeBase::SpawnDefaultPawnAtTransform_Implementation fills from
 // UInventoryLib::GetCurrentShip() — and that reads the single process-global UPlayerData. On a host,
 // every joining client therefore gets the HOST's ship.
@@ -34,7 +34,7 @@ namespace loadout {
 
 // ---------------------------------------------------------------- engine bindings
 using Fn_GetCurrentShip   = void* (*)(void* sretShipData);                       // static, returns FShipData
-using Fn_GetShipDataState = void* (*)(void* thisShipData, void* sretState);      // member: RCX=this, RDX=sret (verified at call site 05dff8f2)
+using Fn_GetShipDataState = void* (*)(void* thisShipData, void* sretState);      // member: RCX=this, RDX=sret (verified at call site 06058a48)
 using Fn_CreateShipDataFromState = void* (*)(void* sretShipData, void* state);   // static, returns FShipData
 using Fn_StaticStruct     = UObject* (*)();
 using Fn_InitializeStruct = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
@@ -76,8 +76,8 @@ static bool g_inMaterialise = false;
 // that becomes AESPawn::ShipData. The same function (and unrelated HUD/inventory code) calls
 // GetCurrentShip hundreds of times per spawn; substituting them all rebuilds an entire inventory each
 // time and exhausts the UObject array. Filter on the return address, and cap it.
-static constexpr uint32_t kSpawnFnLo = es2rva::AESGameModeBase_SpawnDefaultPawnAtTransform_Implementation, kSpawnFnHi = 0x5DEF078;   // [start, end) of that function
-static_assert(kSpawnFnLo == 0x5DEC54C, "SpawnDefaultPawnAtTransform moved — re-derive kSpawnFnHi (the function's end) from the PDB");
+static constexpr uint32_t kSpawnFnLo = es2rva::AESGameModeBase_SpawnDefaultPawnAtTransform_Implementation, kSpawnFnHi = 0x6049EE7;   // [start, end) of that function
+static_assert(kSpawnFnLo == 0x60476C0, "SpawnDefaultPawnAtTransform moved — re-derive kSpawnFnHi (the function's end) from the PDB");
 static constexpr uint64_t kMaxSubstitutions = 4;
 
 // client-side send state (the blob is far larger than one reliable RPC, so it is chunked)
@@ -247,7 +247,7 @@ static float ParseRatio(const std::string& text, const char* key) {
 // looks permanently in cruise: they are simply at the correct speed.
 //
 // ES2 derives those three from forward speed in exactly one place,
-// UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed (0x18C6B74):
+// UShipMovementComponent::SetStrafeHoverBackwardFromForwardSpeed (0x19F34C8):
 //     unless bAllowOnlyForwardBoost:  Backward = Strafe = Hover =
 //         MaxSpeedForward.AttributeValueFromItem->Value.CurrentValue * StrafeHoverBackwardSpeedFactor
 // so the right value is always computable. The first version of this guard remembered the HIGHEST value
@@ -402,10 +402,10 @@ static bool LooksLikeOurShip(AActor* pawn) {
 // UWeaponComponent::InitializeComponent (and UDeviceComponent::Init, UConsumableComponent::InitializeComponent),
 // each gated only on `Owner->ShipData.Inventory != null` — no authority check is involved anywhere.
 //
-// Ordering matters and is easy to get wrong. AActor::PostActorConstruction (0x156A448) runs:
-//     PreInitializeComponents   (vtable +0x528)
+// Ordering matters and is easy to get wrong. AActor::PostActorConstruction (0x1715E08) runs:
+//     PreInitializeComponents   (vtable +0x540)
 //     AActor::InitializeComponents()      <-- every component's InitializeComponent runs HERE
-//     PostInitializeComponents  (vtable +0x530)
+//     PostInitializeComponents  (vtable +0x548)
 // so filling ShipData "before PostInitializeComponents" is still ONE STEP TOO LATE: the device and
 // consumable components have already looked at a null Inventory and left their slot arrays empty.
 // Weapons only appeared to work because the mod rebuilds those explicitly (ClientBuildWeaponsTick).

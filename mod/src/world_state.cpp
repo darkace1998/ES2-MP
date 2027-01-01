@@ -103,7 +103,7 @@ using Fn_InitializeStruct = void (*)(UObject* scriptStruct, void* dest, int arra
 using Fn_DestroyStruct    = void (*)(UObject* scriptStruct, void* dest, int arrayDim);
 using Fn_ExportText       = void (*)(UObject* scriptStruct, FString* out, const void* value, const void* defaults, UObject* owner, int portFlags, UObject* exportRootScope, bool allowNativeOverride);
 using Fn_ImportText       = const wchar_t* (*)(UObject* scriptStruct, const wchar_t* buffer, void* value, UObject* owner, int portFlags, void* errorText, const FString* structName, bool allowNativeOverride);
-using Fn_TaskArrayInsert  = int (*)(void* thisArray, const void* items, int index);   // (this, items, index), verified at 0x5D8C730
+using Fn_TaskArrayInsert  = int (*)(void* thisArray, const void* items, int index);   // (this, items, index), verified at 0x5FE9954
 static constexpr size_t kRecordChunk = 480;
 static constexpr double kRequestRetry = 30.0;     // s before the same missing record is asked for again
 static double g_wsNow = 0;
@@ -410,7 +410,7 @@ static bool ApplyXP(const std::string& body) {
 //
 // Only the host runs mission logic, so only the host reaches UMissionLib::AddNonItemRewards: without
 // this a client finishes a mission alongside the host and is paid nothing. The grant set was read off
-// the disassembly at 0x5E71518 rather than taken from docs/research/05 (which claims faction standing
+// the disassembly at 0x60C1374 rather than taken from docs/research/05 (which claims faction standing
 // and OkkarCredits -- it grants neither):
 //
 //   Rewards.XP       +0x00  int32  -> AddXP.  `cvtdq2ps xmm0, xmm0` -- it is an INT, and reading it as

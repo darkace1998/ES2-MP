@@ -9,7 +9,25 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
-Checked against a simulated engine only; not yet run in the game.
+## [0.3.1] - 2027-01-01
+
+For game build **25503461** (the 31 October update, Unreal Engine 5.6.1). Older versions of the mod switch
+themselves off on it. Everyone in a session must run this version.
+
+### Removed
+- **Steam invites and Steam P2P.** The game update removed the Steam networking the mod used. Play over LAN or
+  direct IP (UDP 7777). Empty lobby slots now read OPEN instead of + INVITE FRIEND.
+
+### Changed
+- Every address, offset and vtable slot regenerated for the new game build.
+
+### Fixed
+- **A joining player crashed within seconds on the new game build.** The game now updates its HUD markers
+  through the game mode, which a joining player does not have; the mod updates them itself there.
+- The test harness looked up some properties at fixed offsets, and its combat test could pick a friendly turret.
+
+The fixes below were written after 0.3.0 and are part of this release. The live two-player tests pass with all
+of them in, but not every one of these situations was reproduced in the game.
 
 ### Fixed
 - **About a third of ships never reached the host**, so that player flew a copy of the host's ship for the

@@ -36,6 +36,13 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
+- **UE 5.6.1 build 25503461: HUD markers need a game mode.** `UHUDMarkerDefaultWidget::RegisterForAsync`,
+  `UnregisterForAsync` and `TickAsyncMaybe` read `AESGameModeBase::HudMarkerOptimization` without a null check,
+  which killed every client at its first marker. `authority.cpp` does that work on the game thread when there is
+  no game mode (`uiwatch` prints the counters). Only skipping the calls would leave client markers frozen.
+- **The same build has no Steam net driver** (`USteamNetDriver`, `FSocketSubsystemSteam` are gone from the PDB), so
+  `steamp2p::kHasTransport` is false. The Steam P2P sections below describe the old build.
+- **The pinned test save gets rotated away by autosaves**, and so do the player's own: back up `SaveGames` first.
 - **Correct for desync, never aim FOR the player.** The first version of the aim fix replaced the
   client's focus point with the host's copy of the target's position. That hits — and turns every shot
   into a guided one: you could fire well beside an enemy and still kill it. The client now also reports

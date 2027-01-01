@@ -41,7 +41,7 @@ using Fn_SpawnPickupFromItemID = AActor* (*)(UObject* wco, FName itemId, const F
 using Fn_SpawnPickups          = bool (*)(UObject* wco, const void* entries, const FVector* loc, const FRotator* rot, void* outPickups);
 using Fn_GetFirstCargoItem     = UObject* (*)(UObject* inventory);
 // Item state. GetItemState is a member returning a non-trivial struct: (this=RCX, sret=RDX), and it
-// constructs into the sret buffer (verified at 0x5E9B958: `mov rcx, rdx` -> FItemState::FItemState).
+// constructs into the sret buffer (verified at 0x60E7492: `mov rcx, rdx` -> FItemState::FItemState).
 using Fn_StaticStruct          = UObject* (*)();
 using Fn_GetItemState          = void* (*)(UObject* item, void* sretState);
 using Fn_CreateItemFromState   = UObject* (*)(const void* state);

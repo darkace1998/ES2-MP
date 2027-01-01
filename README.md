@@ -1,12 +1,13 @@
 # Everspace 2 — Co-op Multiplayer Mod (work in progress)
 
-A co-op multiplayer mod for **Everspace 2** (UE 5.5.4, Steam appid 1128920), built and debugged
+A co-op multiplayer mod for **Everspace 2** (UE 5.6.1, Steam appid 1128920), built and debugged
 on Linux/Proton. Host-authoritative listen server using the engine's native actor replication,
 delivered as a `dwmapi.dll` proxy compiled from Linux with zig. Focus is **2-player**, architected for **4**.
 
 ## Status
 Two players play together end to end: flying, combat, loot, missions, dialog, cutscenes, death and respawn, and
-jumps between locations, over LAN or Steam. The code allows four; three or four at once have not been tried.
+jumps between locations, over LAN or direct IP. Steam invites stopped working with the game's UE 5.6 update
+(build 25503461), which removed the Steam networking the mod used. The code allows four; three or four at once have not been tried.
 Docking takes a player out of the session and brings them back afterwards.
 See `CHANGELOG.md` for what changed, `docs/NOTES.md` for findings and what is still open, `docs/PLAN.md` for the
 original phases.

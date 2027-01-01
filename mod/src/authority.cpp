@@ -45,6 +45,43 @@ static void H_HudTick(void* hud, float dt) {
     o_HudTick(hud, dt);
 }
 
+// HUD markers on a client. ES2 updates them through HUDMarkerOptimization: markers register with it and a
+// worker thread (FHUDMarkerRunner) runs TickInternalBlueprintLogic on each. It hangs off AESGameModeBase,
+// which a client does not have, and all three entry points read it without a null check -- the first marker
+// to register killed the client. Without a game mode, do the same work here on the game thread: keep the
+// widgets RegisterForAsync caches, and run both ticks from TickAsyncMaybe, which each marker's graph calls
+// every frame.
+using Fn_MarkerRegister = void (*)(UObject* w, UObject* speaker, UObject* bg, UObject* grade, UObject* risk, UObject* influence, bool elite);
+using Fn_MarkerVoid = void (*)(UObject* w);
+static Fn_MarkerRegister o_MarkerRegister = nullptr;
+static Fn_MarkerVoid o_MarkerUnregister = nullptr, o_MarkerTick = nullptr;
+static uint64_t g_markersRegistered = 0, g_markerTicks = 0;
+static bool HasESGameMode(UObject* ctx) {
+    using Fn = void* (*)(const UObject*);
+    return Rva<std::remove_pointer_t<Fn>>(es2rva::AESGameModeBase_GetESGameMode)(ctx) != nullptr;
+}
+static void H_MarkerRegister(UObject* w, UObject* speaker, UObject* bg, UObject* grade, UObject* risk, UObject* influence, bool elite) {
+    if (HasESGameMode(w)) { o_MarkerRegister(w, speaker, bg, grade, risk, influence, elite); return; }
+    namespace off = es2off::UHUDMarkerDefaultWidget;
+    UE_FIELD(UObject*, w, off::CachedSpeakerIndicator) = speaker;
+    UE_FIELD(UObject*, w, off::CachedMarkerBG) = bg;
+    UE_FIELD(UObject*, w, off::CachedItemGradeEffect) = grade;
+    UE_FIELD(UObject*, w, off::CachedLocationRiskiness) = risk;
+    UE_FIELD(UObject*, w, off::CachedInfluenceIndicator) = influence;
+    UE_FIELD(bool, w, off::CachedIsElite) = elite;
+    if (++g_markersRegistered == 1) LOGF("[authority] no game mode: updating HUD markers on the game thread");
+}
+static void H_MarkerUnregister(UObject* w) { if (HasESGameMode(w)) o_MarkerUnregister(w); }
+static void H_MarkerTick(UObject* w) {
+    if (HasESGameMode(w)) { o_MarkerTick(w); return; }
+    UWorld* world = GetWorld();
+    if (!world) return;
+    using Fn_TickFloat = void (*)(UObject*, float);
+    Rva<std::remove_pointer_t<Fn_MarkerVoid>>(es2rva::UHUDMarkerDefaultWidget_TickInternalBlueprintLogic)(w);
+    Rva<std::remove_pointer_t<Fn_TickFloat>>(es2rva::UHUDMarkerDefaultWidget_TickMissileLock)(w, UE_FIELD(float, world, es2off::UWorld::DeltaTimeSeconds));
+    ++g_markerTicks;
+}
+
 static bool g_log = false;         // record a per-class spawn census
 static bool g_guard = false;       // actually block client-side gameplay spawns
 static bool g_guardVerbose = false;
@@ -158,7 +195,7 @@ static void CmdGuard(const console::Args& a, std::string& out) {
 // over UE's 2,162,688 UObject ceiling and it dies with "Maximum number of UObjects exceeded".
 //
 // UWidgetBlueprintLibrary::Create is the Blueprint "Create Widget" node and takes the owning controller,
-// so it can tell a remote player's UI from the host's own. ABI (verified at 0x16AF708): rcx = world
+// so it can tell a remote player's UI from the host's own. ABI (verified at 0x188A740): rcx = world
 // context, rdx = POINTER to the TSubclassOf (the callee does `mov rbp, [rdx]`), r8 = APlayerController*.
 using Fn_WBLCreate = UObject* (*)(UObject* worldCtx, const void* widgetClass, void* pc);
 static Fn_WBLCreate o_WBLCreate = nullptr;
@@ -228,6 +265,7 @@ static void* H_SpawnPCCommon(void* gm, int role, const void* loc, const void* ro
 }
 
 static void CmdUiWatch(const console::Args& a, std::string& out) {
+    out += Format("hudMarkers without a game mode: registered=%llu ticks=%llu\n", (unsigned long long)g_markersRegistered, (unsigned long long)g_markerTicks);
     if (a.size() > 1 && (a[1] == "on" || a[1] == "off")) g_uiWatch = a[1] == "on";
     if (a.size() > 2 && a[1] == "block") g_uiBlockRemote = a[2] == "1";
     if (a.size() > 2 && a[1] == "trace") g_uiTrace = atoi(a[2].c_str());
@@ -253,6 +291,9 @@ void Register() {
 void OnInit() {
     hooks::Install("UWorld::SpawnActor(Transform)", es2rva::UWorld_SpawnActor_Transform, (void*)&H_SpawnActor, (void**)&o_SpawnActor);
     hooks::Install("AESHUD::Tick", es2rva::AESHUD_Tick, (void*)&H_HudTick, (void**)&o_HudTick);
+    hooks::Install("UHUDMarkerDefaultWidget::RegisterForAsync", es2rva::UHUDMarkerDefaultWidget_RegisterForAsync, (void*)&H_MarkerRegister, (void**)&o_MarkerRegister);
+    hooks::Install("UHUDMarkerDefaultWidget::UnregisterForAsync", es2rva::UHUDMarkerDefaultWidget_UnregisterForAsync, (void*)&H_MarkerUnregister, (void**)&o_MarkerUnregister);
+    hooks::Install("UHUDMarkerDefaultWidget::TickAsyncMaybe", es2rva::UHUDMarkerDefaultWidget_TickAsyncMaybe, (void*)&H_MarkerTick, (void**)&o_MarkerTick);
     hooks::Install("UWidgetBlueprintLibrary::Create", es2rva::UWidgetBlueprintLibrary_Create,
                    (void*)&H_WBLCreate, (void**)&o_WBLCreate);
     hooks::Install("AGameModeBase::SpawnPlayerControllerCommon", es2rva::AGameModeBase_SpawnPlayerControllerCommon,

@@ -3,6 +3,9 @@
 #include <cstdint>
 
 namespace steamp2p {
+// Game build 25503461 (UE 5.6.1) ships no USteamNetDriver and no FSocketSubsystemSteam, so there is no
+// Steam P2P transport to host or join over: direct IP / LAN only. Identity and presence still work.
+constexpr bool kHasTransport = false;
 void Register();
 void OnInit();
 void SetHosting(bool on);
