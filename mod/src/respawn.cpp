@@ -186,6 +186,10 @@ static bool DoRespawn(players::Player* pl) {
             if (destroy) ProcessEvent((UObject*)oldPawn, destroy, nullptr);
         }
         RestoreHitpoints(newPawn);
+        // ES2 calls DisableMovement on the controller when a ship dies and never takes it back: single-player
+        // loads a save instead. Left set, the trigger handlers return early and the player's guns stay dead.
+        if (UFunction* enable = FindFunction((UObject*)pl->pc, "EnableMovement")) ProcessEvent((UObject*)pl->pc, enable, nullptr);
+        else LOGF("[respawn] EnableMovement not found -- player %d may be unable to shoot", pl->id);
         ++g_respawns;
         LOGF("[respawn] player %d is flying %s again", pl->id, GetName((UObject*)newPawn).c_str());
         if (!pl->local && pl->pc) coop::SendToClient(pl->pc, "RESPAWNED|1");

@@ -36,6 +36,9 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
 | Capacity | 4, set by the mod on every map (GameSession default 16); `maxplayers 1-4` lowers it |
 
 ### Hard-won gotchas (each cost a crash or a silent failure)
+- **ES2 calls `DisableMovement` on the controller at death and never undoes it** (single-player loads a save).
+  `bIsMovementBlocked` makes `InputStartFire*` return early, so a respawned player flew but could not shoot while
+  `fireApplied` kept counting. `respawn.cpp` calls `EnableMovement`. A counter of routed presses is not proof of a shot.
 - **UE 5.6.1 build 25503461: HUD markers need a game mode.** `UHUDMarkerDefaultWidget::RegisterForAsync`,
   `UnregisterForAsync` and `TickAsyncMaybe` read `AESGameModeBase::HudMarkerOptimization` without a null check,
   which killed every client at its first marker. `authority.cpp` does that work on the game thread when there is

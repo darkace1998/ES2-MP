@@ -9,6 +9,16 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.3] - 2027-01-01
+
+### Fixed
+- **After dying, a player's guns stayed dead for the rest of the session**, for the host as well as for joined
+  players. The game blocks a player's controls when their ship is destroyed and only lifts that by loading a save;
+  the mod now lifts it when it puts the player in a new ship.
+
+### Changed
+- `scripts/damage-test.py` also checks that the new ship can shoot, and `--host` runs it on the host's own ship.
+
 ## [0.3.2] - 2027-01-01
 
 The mod itself is unchanged from 0.3.1. The version check compares version names, so a session that mixes 0.3.1

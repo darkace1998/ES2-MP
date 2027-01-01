@@ -5,7 +5,9 @@ Parks the client among enemies with god mode off and follows its shield, armor a
 it dies and is put back in a ship. Every other live test runs with `god 1`, which stops a ship at a sliver of
 shield, so none of them notices when players no longer take damage.
 
-Usage: damage-test.py [max seconds=120]
+Afterwards it pulls the trigger: a respawned ship whose guns no longer work is a failure too.
+
+Usage: damage-test.py [max seconds=120] [--host]      --host: the same for the host's own ship
 Exit code: 0 = pass, 1 = fail, 2 = could not measure (no enemies, or they did not shoot enough).
 """
 import os, re, socket, struct, sys, time
@@ -55,10 +57,14 @@ def ratios(con, comps):
 
 
 def main():
-    limit = int(sys.argv[1]) if len(sys.argv) > 1 else 120
-    host, client = Console(27100), Console(27101)
-    host('god 1'); host('god 0 1'); client('god 0')          # the host must survive; its copy of the client's ship must not
-    first, mine = pawn(host, 1), pawn(client, 1)
+    args = [a for a in sys.argv[1:] if a.isdigit()]
+    limit = int(args[0]) if args else 120
+    host = Console(27100)
+    # pid: whose ship; client: the machine that player sits at (for --host, the host itself)
+    pid = 0 if '--host' in sys.argv else 1
+    client = Console(27101) if pid else host
+    host(f'god 1 {1 - pid}'); host(f'god 0 {pid}'); client('god 0')     # the other ship must survive
+    first, mine = pawn(host, pid), pawn(client, pid)
     h, c = layers(host, first), layers(client, mine)
     if not h or not c: print('!! cannot read the client ship\'s hitpoint components'); return 2
 
@@ -73,7 +79,7 @@ def main():
     lost_h, lost_c, prev = 0.0, 0.0, None      # shield lost between samples while nothing but the enemies touched it
     start, n, died = time.time(), 0, None
     while time.time() - start < limit:
-        if pawn(host, 1) != first: died = time.time() - start; break
+        if pawn(host, pid) != first and layers(host, pawn(host, pid)): died = time.time() - start; break
         if n % 5 == 0:
             foes = re.findall(r'\.BP_(?:Outlaw_Scout|Turret_Outlaw)\w*\s+loc=\((-?\d+), (-?\d+), (-?\d+)\)', host('actors ESPawn 200'))
             if not foes and n == 0: print('!! no enemies in this location'); return 2
@@ -97,21 +103,30 @@ def main():
 
     back = None
     for _ in range(20):
-        now = layers(client, pawn(client, 1)) if died and pawn(client, 1) != mine else None
+        now = layers(client, pawn(client, pid)) if died and pawn(client, pid) != mine else None
         if now: back = ratios(client, now); break
         if not died: break
         time.sleep(1)
+    shoots = False
+    if back:
+        time.sleep(2)
+        m = re.search(rf'^([0-9A-F]+)\s.*\.{re.escape(pawn(host, pid))}\s', host('actors ESPawn 200'), re.M)
+        g = m and re.search(r'\sPrimaryWeapons\s+ObjectProperty.*?([0-9A-F]{16})\s*$', host(f'props 0x{m.group(1)}'), re.M)
+        client('fire primary on'); time.sleep(0.7)
+        shoots = bool(g) and bool(re.search(r'bFireActivated\s+\w+\s+=\s+true', host(f'props 0x{g.group(1)} bFireActivated')))
+        client('fire primary off')
     gap = sorted(gaps)[len(gaps) // 2] if gaps else 1.0
     print('lowest on host  :', [round(x, 2) for x in low_h], '\nlowest on client:', [round(x, 2) for x in low_c])
     print(f'shield lost to enemy fire: host {lost_h:.2f}, client {lost_c:.2f}')
-    if lost_h < 0.1: print('==> INCONCLUSIVE: the enemies hardly shot at the client'); return 2
+    if lost_h < 0.1: print('==> INCONCLUSIVE: the enemies hardly shot at the ship'); return 2
     ok = True
     for name, good in (('enemy fire takes down shield, armor and hull on the host', max(low_h) < 0.05),
-                       ('the client sees all three go down', max(low_c) < 0.1 and lost_c > 0.05),
-                       (f'the client\'s bars follow the host (median gap {gap:.3f})', gap < 0.1),
+                       ('the player sees all three go down', max(low_c) < 0.1 and lost_c > 0.05),
+                       (f'the player\'s bars follow the host (median gap {gap:.3f})', gap < 0.1),
                        ('the ship is destroyed', died is not None),
-                       (f'the client is back in a repaired ship {[round(x, 2) for x in back] if back else ""}',
-                        bool(back) and None not in back and min(back) > 0.5)):
+                       (f'the player is back in a repaired ship {[round(x, 2) for x in back] if back else ""}',
+                        bool(back) and None not in back and min(back) > 0.5),
+                       ('the guns of that ship work again', shoots)):
         print('PASS ' if good else 'FAIL ', name); ok &= good
     return 0 if ok else 1
 
