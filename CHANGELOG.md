@@ -9,6 +9,19 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+### Fixed
+- **A joined player's game crashed at the first story film.** The mod took the film's map for a location and called the
+  player in. Everyone now watches the film on their own machine and the joined player rejoins by themselves afterwards,
+  also when one of them skips it.
+- **A joined player saw no objective for missions that started or moved on during the session.**
+- **A mission that moves the host's ship left the others behind**, in S01L11 inside scenery. They are brought along, and
+  whoever joins far from the host starts next to them.
+- **Whoever joined out of a scene of their own heard and saw no dialog** for the rest of the session.
+- Other players' ships were labelled "Your ship"; they now carry the player's name.
+
+### Added
+- `scripts/new-game-test.py`: a co-op game from the very start to the second location.
+
 ## [0.3.5] - 2027-01-02
 
 ### Fixed

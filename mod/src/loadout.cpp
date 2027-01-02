@@ -712,7 +712,9 @@ static std::map<int, Condition> g_repairs;
 // and again now and then, which covers a ship the host replaced.
 static UObject* SecondaryAt(AActor* pawn, int i) {
     struct RawArray { UObject** Data; int32_t Num; int32_t Max; };
-    UObject* inv = pawn ? UE_FIELD(UObject*, reinterpret_cast<char*>(pawn) + es2off::AESPawn::ShipData, es2off::FShipData::Inventory) : nullptr;
+    UClass* ship = FindClass("ESPawn");            // a story film and the front end give the player a DefaultPawn
+    if (!pawn || !ship || !IsA((UObject*)pawn, ship)) return nullptr;
+    UObject* inv = UE_FIELD(UObject*, reinterpret_cast<char*>(pawn) + es2off::AESPawn::ShipData, es2off::FShipData::Inventory);
     if (!inv) return nullptr;
     RawArray& w = UE_FIELD(RawArray, inv, es2off::UInventory::SecondaryWeapons);
     return i < w.Num ? w.Data[i] : nullptr;

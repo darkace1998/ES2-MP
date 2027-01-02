@@ -128,6 +128,12 @@ static void RequestRecord(const std::string& id, const std::string& mtBody) {
     if (coop::SendToServer("MREQ|" + id)) ++g_recordsRequested;
 }
 
+static JoinSnapshot* QueueFor(APlayerController* pc) {
+    for (auto& e : g_joinQueue) if (e.pc == pc) return &e;
+    g_joinQueue.push_back(JoinSnapshot{pc, {}});
+    return &g_joinQueue.back();
+}
+
 // Host: export our record and queue it for that player behind anything already queued for them.
 static void ServeRecord(APlayerController* pc, const std::string& id) {
     void* rec = FindRecord(id);
@@ -145,9 +151,7 @@ static void ServeRecord(APlayerController* pc, const std::string& id) {
         parts.push_back(t.substr(off, n));
         off += n;
     }
-    JoinSnapshot* q = nullptr;
-    for (auto& e : g_joinQueue) if (e.pc == pc) { q = &e; break; }
-    if (!q) { g_joinQueue.push_back(JoinSnapshot{pc, {}}); q = &g_joinQueue.back(); }
+    JoinSnapshot* q = QueueFor(pc);
     for (size_t i = 0; i < parts.size(); ++i)
         q->msgs.push_back(Format("MREC|%s|%zu|%zu|", id.c_str(), i, parts.size()) + parts[i]);
     ++g_recordsServed;
@@ -217,7 +221,9 @@ static void DrainRecords() {
     }
 }
 
+static void ResetHudMirror();
 void ResetSession() {
+    ResetHudMirror();
     g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false;
     g_requested.clear(); g_latestMT.clear(); g_recordParts.clear(); g_recordsDue.clear();
     ResetCutscenes();
@@ -516,6 +522,115 @@ static bool ApplyRewards(const std::string& body) {
     return true;
 }
 
+// ---------------------------------------------------------------- objectives on the HUD
+// ES2 creates the steps of a mission as actors while it runs, on the host only, and it is those that tell the HUD what
+// to show: a client had the records but no objective. Everything the objective display gets passes through
+// AESHUD::ShowMissionTaskUpdate, so the host sends that (HUDT|<seq>|<total>|<chunk>, exported text; FText keeps its
+// localisation key) and a client shows it.
+// Not mirrored: tutorial hints, which every mission builds itself with LIB_F_UI.ShowTutorialMessage.
+using Fn_ShowTaskUpdate = void (*)(UObject* hud, const void* data);
+static Fn_ShowTaskUpdate o_ShowTaskUpdate = nullptr;
+static APlayerController* g_hudFor = nullptr;      // host: only collecting what is on the HUD now, for this joiner
+static std::vector<std::string> g_hudDue;              // client
+static std::string g_hudParts;
+static AActor* g_hudPawn = nullptr;
+static double g_hudPawnSince = 0;
+static uint64_t g_hudSent = 0, g_hudShown = 0;
+
+static UObject* Hud() {
+    UWorld* w = GetWorld();
+    return w ? Rva<UObject*(const UObject*)>(es2rva::UGameplayLib_GetESHUD)((const UObject*)w) : nullptr;
+}
+static UObject* HudTaskStruct() { return Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FHUDTaskData_StaticStruct)(); }
+static void ResetHudMirror() { g_hudDue.clear(); g_hudParts.clear(); g_hudPawn = nullptr; }
+
+static void QueueHud(const void* data) {
+    UObject* ss = HudTaskStruct();
+    if (!ss) return;
+    FString text;
+    Rva<std::remove_pointer_t<Fn_ExportText>>(es2rva::UScriptStruct_ExportText)(ss, &text, data, nullptr, nullptr, 0, nullptr, true);
+    const std::string t = text.ToUtf8();
+    std::vector<std::string> parts;
+    for (size_t off = 0; off < t.size(); ) {
+        size_t n = t.size() - off;
+        if (n > kRecordChunk) n = kRecordChunk;
+        if (off + n < t.size()) while (n > 1 && ((unsigned char)t[off + n] & 0xC0) == 0x80) --n;
+        parts.push_back(t.substr(off, n));
+        off += n;
+    }
+    for (players::Player* p : players::All()) {
+        if (p->local || !p->pc || (g_hudFor && p->pc != g_hudFor)) continue;
+        JoinSnapshot* q = QueueFor(p->pc);
+        for (size_t i = 0; i < parts.size(); ++i) q->msgs.push_back(Format("HUDT|%zu|%zu|", i, parts.size()) + parts[i]);
+        ++g_hudSent;
+    }
+}
+static void H_ShowTaskUpdate(UObject* hud, const void* data) {
+    const auto role = coop::CurrentRole();
+    if (g_syncMissions && role == coop::Role::Host && data) {
+        QueueHud(data);
+        if (g_hudFor) return;
+    }
+    // A client's own mission copies lag behind or sit still; what its HUD shows is the host's word.
+    if (g_syncMissions && role == coop::Role::Client && coop::Welcomed() && !g_applying) return;
+    o_ShowTaskUpdate(hud, data);
+}
+// Host: what the HUD shows at this moment, for somebody who just arrived.
+static void SendCurrentObjectives(APlayerController* pc) {
+    UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
+    UClass* c = FindClass("/Script/ES2.MissionBase");
+    if (!pd || !c || !Hud()) return;
+    const FName tracked[] = { UE_FIELD(FName, pd, es2off::UPlayerData::TrackedMainMission),
+                              UE_FIELD(FName, pd, es2off::UPlayerData::TrackedSideMission),
+                              UE_FIELD(FName, pd, es2off::UPlayerData::TrackedJob) };
+    g_hudFor = pc;
+    for (AActor* m : GetAllActorsOfClass(GetWorld(), c)) {
+        const FName id = UE_FIELD(FName, m, es2off::AMissionTaskBase::MissionTaskID);
+        if (id.IsNone() || UE_FIELD(uint8_t, m, es2off::AMissionTaskBase::TaskState) != 4 /*active*/) continue;
+        for (const FName& t : tracked)
+            if (t == id) { Rva<void(AActor*)>(es2rva::UMissionLib_ShowActiveMissionObjectivesInHUD)(m); break; }
+    }
+    g_hudFor = nullptr;
+}
+static bool ReceiveHud(const std::string& body) {
+    size_t b1 = body.find('|'), b2 = b1 == std::string::npos ? b1 : body.find('|', b1 + 1);
+    if (b2 == std::string::npos) return true;
+    const size_t seq = strtoul(body.c_str(), nullptr, 10), total = strtoul(body.c_str() + b1 + 1, nullptr, 10);
+    if (seq == 0) g_hudParts.clear();
+    g_hudParts += body.substr(b2 + 1);
+    if (seq + 1 == total && g_hudDue.size() < 128) g_hudDue.push_back(std::move(g_hudParts));
+    return true;
+}
+static void ShowHudItem(UObject* hud, const std::string& body) {
+    UObject* ss = HudTaskStruct();
+    if (!ss) return;
+    void* mem = Malloc(es2off::FHUDTaskData::__size, 16);
+    memset(mem, 0, es2off::FHUDTaskData::__size);
+    Rva<std::remove_pointer_t<Fn_InitializeStruct>>(es2rva::UScriptStruct_InitializeStruct)(ss, mem, 1);
+    std::wstring w = es2coop::Utf8ToWide(body);
+    FString name(std::string("HUDTaskData"));
+    if (Rva<std::remove_pointer_t<Fn_ImportText>>(es2rva::UScriptStruct_ImportText)(ss, w.c_str(), mem, nullptr, 0, nullptr, &name, true)) {
+        g_applying = true;
+        Rva<std::remove_pointer_t<Fn_ShowTaskUpdate>>(es2rva::AESHUD_ShowMissionTaskUpdate)(hud, mem);
+        g_applying = false;
+        ++g_hudShown;
+    } else LOGF("[world] could not read an objective update (%zu chars)", body.size());
+    Rva<std::remove_pointer_t<Fn_DestroyStruct>>(es2rva::UScriptStruct_DestroyStruct)(ss, mem, 1);
+    Free(mem);
+}
+// Client. Joining swaps the placeholder ship for our own, which rebuilds the HUD: wait until the ship has stayed the same.
+static void DrainHud() {
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    AActor* pawn = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
+    if (pawn != g_hudPawn) { g_hudPawn = pawn; g_hudPawnSince = g_wsNow; }
+    if (g_hudDue.empty() || !pawn || g_wsNow - g_hudPawnSince < 3.0) return;
+    UObject* hud = Hud();
+    if (!hud) return;
+    std::vector<std::string> due;
+    due.swap(g_hudDue);
+    for (const std::string& body : due) ShowHudItem(hud, body);
+}
+
 // ---------------------------------------------------------------- snapshot on join
 void OnPlayerJoined(APlayerController* pc) {
     if (!g_syncMissions || coop::CurrentRole() != coop::Role::Host || !pc) return;
@@ -549,6 +664,7 @@ void OnPlayerJoined(APlayerController* pc) {
     LOGF("[world] queued %d mission task(s) + %d completed mission(s) for joiner %s", tasks,
          (int)snap.msgs.size() - tasks, GetName((UObject*)pc).c_str());
     if (!snap.msgs.empty()) g_joinQueue.push_back(std::move(snap));
+    SendCurrentObjectives(pc);
 }
 
 static void DrainJoinQueue(float dt) {
@@ -582,6 +698,7 @@ bool OnClientOp(const std::string& op, const std::string& body) {
     if (op == "MT")  return ApplyTask(body);
     if (op == "MC")  return ApplyMissionCompleted(body);
     if (op == "MREC") return ReceiveRecordChunk(body);
+    if (op == "HUDT") return ReceiveHud(body);
     if (op == "CSP") return ApplyCutscene(body, true);
     if (op == "CSF") return ApplyCutscene(body, false);
     if (op == "TRK" || op == "DLG" || op == "XP" || op == "MR") {
@@ -608,6 +725,7 @@ void Tick(float dt, bool isHost) {
     if (isHost) { DrainJoinQueue(dt); WatchHostCutscene(); return; }
     DrainDeferred();
     DrainRecords();
+    DrainHud();
     DrainCutscenes();
     if (!g_indicatorsDirty) return;
     // Refreshing walks every registered marker and does path-finding, so coalesce it.
@@ -669,6 +787,7 @@ static void CmdWorld(const console::Args& a, std::string& out) {
     out += Format("records: requested=%llu served=%llu added=%llu failed=%llu pending=%d\n",
                   (unsigned long long)g_recordsRequested, (unsigned long long)g_recordsServed,
                   (unsigned long long)g_recordsAdded, (unsigned long long)g_recordsFailed, (int)g_requested.size());
+    out += Format("hud: sent=%llu shown=%llu waiting=%zu\n", (unsigned long long)g_hudSent, (unsigned long long)g_hudShown, g_hudDue.size());
     out += Format("cached tasks: %d\n", (int)g_taskCache.size());
     int n = 0;
     for (auto& [key, s] : g_taskCache) {
@@ -903,6 +1022,7 @@ void OnInit() {
                    (void*)&H_OnMissionCompleted, (void**)&o_OnMissionCompleted);
     hooks::Install("ChangeTrackedMission_Internal", es2rva::ChangeTrackedMission_Internal,
                    (void*)&H_ChangeTrackedMission, (void**)&o_ChangeTrackedMission);
+    hooks::Install("AESHUD::ShowMissionTaskUpdate", es2rva::AESHUD_ShowMissionTaskUpdate, (void*)&H_ShowTaskUpdate, (void**)&o_ShowTaskUpdate);
     hooks::Install("UPlayerData::ChangeCredits", es2rva::UPlayerData_ChangeCredits, (void*)&H_ChangeCredits, (void**)&o_ChangeCredits);
     hooks::Install("UGameplayLib::execChangeCredits", es2rva::UGameplayLib_execChangeCredits, (void*)&H_ExecChangeCredits, (void**)&o_ExecChangeCredits);
     hooks::Install("UMissionLib::AddNonItemRewards", es2rva::UMissionLib_AddNonItemRewards,

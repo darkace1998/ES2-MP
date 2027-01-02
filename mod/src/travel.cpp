@@ -67,6 +67,7 @@ static double g_relistenAt = 0;
 static double g_saveLoadUntil = 0;        // host: a save load was just requested (see OnSaveLoad)
 static constexpr double kSaveLoadWindow = 30.0;
 static std::string g_jumpRequest;       // host: the location a client asked for, taken on the next tick
+static std::string g_film;                 // client: the host went to a story film; its ?Movie=<n>, taken on the next tick
 static std::string g_hostAddr;            // client: where to reconnect after the host jumps
 static double g_reconnectAt = 0;
 static int g_reconnectTries = 0;
@@ -82,6 +83,7 @@ static std::string g_dockedMap;           // the station/cinematic map we left i
 static int g_lastNetMode = -1;
 static bool g_wasInSession = false;       // client: the host answered on the connection we are (or were) on
 static constexpr double kDockReturnSettle = 10.0;   // let the location finish coming up before connecting
+static constexpr double kFilmReturnSettle = 8.0;    // the host loads the location first
 static constexpr double kRetrySettle = 6.0;         // same as the menu's join from the splash
 static double g_reconnectDelay = 18.0;   // the host needs ~15s to load the new location and re-listen
 
@@ -119,12 +121,28 @@ static bool IsFrontEndMap(const std::string& m) {
     return m.find("MainMenu") != std::string::npos || m.find("EntryMap") != std::string::npos;
 }
 
+// Story films have a map of their own with nothing in it but the film: nobody can play or join there, and a client
+// that did was sent a ship it could not fly and crashed. Each machine plays the film for itself instead. The client
+// leaves for it as it would for any map of its own, so the way back is the one for that (g_dockedAway).
+static bool IsFilmMap(const std::string& m) { return m.find("Cinematics") != std::string::npos; }
+
 static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, const void* options) {
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
     std::string lvl = levelName.ToString();
     const bool saveLoad = g_now < g_saveLoadUntil;
     g_saveLoadUntil = 0;
+    // Our copy of the host's film is over and ES2 goes on to the next location. Loading that alone first would start its
+    // opening scene, and being pulled out of a scene half-way leaves the ship hidden and the dialogs off for the rest of
+    // the session. So stay here and go straight back to the host, who is loading that location now.
+    if (nm == 0 && g_dockedAway && !saveLoad && IsFilmMap(WorldName(w)) && !IsFrontEndMap(lvl) && !g_hostAddr.empty()) {
+        LOGF("[travel] the film is over (next: %s) — rejoining %s", lvl.c_str(), g_hostAddr.c_str());
+        g_dockedAway = false;
+        g_dockedMap.clear();
+        g_reconnectAt = g_now + kFilmReturnSettle;
+        g_reconnectTries = 0;
+        return;
+    }
     // Hosting survives the jump whether or not anyone is connected right now: a client that is docked is
     // out of the session and rejoins later, and a friend may not have joined yet. (This used to need a
     // connected player, so a host that jumped alone stopped hosting for good.)
@@ -150,7 +168,7 @@ static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, con
             g_lastUrl = lvl;
             g_wasHosting = true;
             LOGF("[travel] co-op travel (reconnect model): host jumping to %s, clients will reconnect", lvl.c_str());
-            coop::SendToAllClients("TRAVEL|" + lvl);
+            coop::SendToAllClients("TRAVEL|" + lvl + (IsFilmMap(lvl) && !opt.empty() ? "|" + opt : ""));
         }
     }
     o_OpenLevel(wco, levelName, bAbsolute, options);
@@ -158,6 +176,8 @@ static void H_OpenLevel(const UObject* wco, FName levelName, bool bAbsolute, con
 
 bool OnClientOp(const std::string& op, const std::string& body) {
     if (op != "TRAVEL") return false;
+    const size_t bar = body.find('|');
+    if (bar != std::string::npos && IsFilmMap(body.substr(0, bar))) { g_film = body.substr(bar + 1); return true; }
     g_reconnectAt = g_now + g_reconnectDelay;
     g_reconnectTries = 0;
     LOGF("[travel] host is jumping to %s; will reconnect to %s in %.0fs", body.c_str(),
@@ -197,7 +217,19 @@ void Tick(float dt, bool isHost) {
     UWorld* w = GetWorld();
     int nm = GetNetMode(w);
     std::string world = WorldName(w);
-    bool inGameplayMap = !world.empty() && world != "EntryMap" && world != "EmptyTransitionMap" && world != "Map_MainMenu";
+    bool inGameplayMap = !world.empty() && world != "EntryMap" && world != "EmptyTransitionMap" && world != "Map_MainMenu" && !IsFilmMap(world);
+
+    if (!g_film.empty()) {
+        std::string opt;
+        opt.swap(g_film);
+        if (nm == 3 && o_OpenLevel) {
+            LOGF("[travel] the host is watching a story film (%s): playing it here too, rejoining afterwards", opt.c_str());
+            FString f(opt);
+            o_OpenLevel((const UObject*)w, FName::Make(std::string("Cinematics")), true, &f);
+            f.Data = nullptr; f.Num = f.Max = 0;        // FString by value: the callee has freed it
+            return;
+        }
+    }
 
     // A jump that ends at the front end is the end of hosting, whatever the OpenLevel said. Left set,
     // g_wasHosting turned the next single-player save load into a listen server nobody asked for.
@@ -255,7 +287,7 @@ void Tick(float dt, bool isHost) {
             g_reconnectAt = g_now + kDockReturnSettle;
             g_reconnectTries = 0;
             LOGF("[travel] reloaded %s in another ship — rejoining %s in %.0fs", world.c_str(), g_hostAddr.c_str(), kDockReturnSettle);
-        } else if (inGameplayMap) {
+        } else if (inGameplayMap || IsFilmMap(world)) {
             g_leftSession = false;
             g_dockedAway = true;
             g_dockedMap = world;

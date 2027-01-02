@@ -12,7 +12,7 @@ import sys,re,html,bisect,pickle,subprocess,os
 t=open(sys.argv[1],errors='replace').read()
 for tag in ['ErrorMessage','SecondsSinceStart','CrashType','IsEnsure','CommandLine']:
     m=re.search(rf'<{tag}>(.*?)</{tag}>',t,re.S); print(f'{tag}: {html.unescape(m.group(1)).strip() if m else "?"}')
-m=re.search(r'<CallStack>(.*?)</CallStack>',t,re.S)
+m=re.search(r'<PCallStack>(.*?)</PCallStack>',t,re.S)
 cs=html.unescape(m.group(1)) if m else ''
 keys,names=pickle.load(open(os.path.join(sys.argv[2],'sdk/funcs.pkl'),'rb'))
 dllsyms={}   # offset -> symbol; symbolize_dll.py spawns llvm-pdbutil, so each offset is resolved once

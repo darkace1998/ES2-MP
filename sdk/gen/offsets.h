@@ -420,8 +420,13 @@ namespace es2off {
     constexpr uint32_t BonusHitpointRatio = 0x248; // float (size 4) from UHitpointComponent
     constexpr uint32_t CannotDeplete = 0x250; // bool (size 1) from UHitpointComponent
   }
+  namespace UHUDMarkerComponent {
+    constexpr uint32_t __size = 1648;
+    constexpr uint32_t ScreenName = 0xD8; // FText (size 16) from UHUDMarkerComponent
+  }
   namespace AESPawn {
     constexpr uint32_t __size = 5040;
+    constexpr uint32_t HUDMarker = 0x420; // UHUDMarkerComponent * (size 8) from AESPawn
     constexpr uint32_t XP = 0x438; // UXPComponent * (size 8) from AESPawn
     constexpr uint32_t LootDrop = 0x428; // ULootDropComponent * (size 8) from AESPawn
     constexpr uint32_t bIsPlayerPawn = 0x1141; // bool (size 1) from AESPawn
@@ -652,6 +657,10 @@ namespace es2off {
     constexpr uint32_t __size = 168;
     constexpr uint32_t Node = 0x10; // UFunction * (size 8) from FFrame
     constexpr uint32_t Object = 0x18; // UObject * (size 8) from FFrame
+  }
+  namespace FHUDTaskData {
+    constexpr uint32_t __size = 376;
+    constexpr uint32_t TaskID = 0x148; // FName (size 8) from FHUDTaskData
   }
   namespace FDockableStationTemplate {
     constexpr uint32_t __size = 192;

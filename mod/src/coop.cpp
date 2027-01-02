@@ -179,6 +179,8 @@ static void SendLocalTransform() {
         t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, vel.X, vel.Y, vel.Z));
 }
 
+static FTransform g_bring{};            // client: where the host wants us (see KeepTogetherTick)
+static bool g_bringDue = false;
 // T/PT bodies: 10 doubles. %lf happily parses "nan"/"inf", and one such sample fed to SetActorTransform
 // + SetPhysicsLinearVelocity poisons the pawn's physics state for good, so reject non-finite values.
 static bool ParseTransform10(const char* s, double* v) {
@@ -407,6 +409,15 @@ bool OnClientMessage(APlayerController* toPC, const std::string& raw) {
         Notify(es2coop::VersionMismatch("the host", g_hostVersion, es2coop::Version()));
         return true;
     }
+    if (op == "BRING") {
+        double v[10];
+        if (ParseTransform10(body.c_str(), v)) {
+            g_bring.Translation = FVector{v[0], v[1], v[2]};
+            g_bring.Rotation = FQuat{v[3], v[4], v[5], v[6]};
+            g_bringDue = true;
+        }
+        return true;
+    }
     if (op == "PT") {
         // PT|<id>|<pawn guid>|<10 doubles> -- another client's ship, relayed by the host. A client has no
         // controller for that player, so the slot is keyed on the replicated pawn the guid names.
@@ -530,6 +541,98 @@ static void ApplyRoster(const std::string& body) {
         if (!p->local && !(present & (1u << p->id))) players::UnregisterId(p->id);
 }
 
+// Missions move the player's ship about by script, and they only know the host's. In S01L11 the opening scene starts at
+// the PlayerStart and then drops the host 7 km away, leaving whoever had joined inside scenery nobody is meant to see. So
+// the host brings along everyone who was near when its own ship makes a leap, and fetches a joiner who spawns far away.
+static constexpr double kLeap = 100000, kTogether = 300000;
+static AActor* g_leapPawn = nullptr;
+static FVector g_leapFrom{};
+struct Arrival { APlayerController* pc = nullptr; AActor* pawn = nullptr; double since = 0; bool done = false; };
+static Arrival g_arrivals[players::kMaxPlayers];
+static uint64_t g_brought = 0;
+static double Distance(const FVector& a, const FVector& b) {
+    const double x = a.X - b.X, y = a.Y - b.Y, z = a.Z - b.Z;
+    return sqrt(x * x + y * y + z * z);
+}
+static void Bring(players::Player* p, const FTransform& host, const char* why) {
+    const FQuat& q = host.Rotation;         // behind the host: where it came from is free space
+    const FVector fwd{1 - 2 * (q.Y * q.Y + q.Z * q.Z), 2 * (q.X * q.Y + q.W * q.Z), 2 * (q.X * q.Z - q.W * q.Y)};
+    const double back = 2500.0 * p->id;
+    const FVector& l = host.Translation;
+    SendToClient(p->pc, Format("BRING|%.1f|%.1f|%.1f|%.5f|%.5f|%.5f|%.5f|0|0|0", l.X - fwd.X * back, l.Y - fwd.Y * back,
+                               l.Z - fwd.Z * back, q.X, q.Y, q.Z, q.W));
+    ++g_brought;
+    LOGF("[coop] bringing player %d to the host (%s)", p->id, why);
+}
+static void KeepTogetherTick() {
+    players::Player* me = players::Local();
+    AActor* pawn = me ? me->pawn : nullptr;
+    UClass* ship = FindClass("ESPawn");
+    if (!pawn || !ship || !IsA((UObject*)pawn, ship)) { g_leapPawn = nullptr; return; }
+    UObject* root = UE_FIELD(UObject*, pawn, es2off::AActor::RootComponent);
+    // Held by a station or flown by a scene (S01L11's takes 75 s across the level), both with the controls blocked. What
+    // counts is where the ship was before and where the player gets it back; a station gives it back where it took it.
+    const bool held = (root && UE_FIELD(UObject*, root, es2off::USceneComponent::AttachParent)) ||
+                      (me->pc && UE_FIELD(bool, me->pc, es2off::AESPlayerController::bIsMovementBlocked));
+    const FTransform at = GetActorTransform(pawn);
+    if (held && pawn == g_leapPawn) return;
+    const bool leapt = pawn == g_leapPawn && Distance(at.Translation, g_leapFrom) > kLeap;
+    for (players::Player* p : players::All()) {
+        if (p->local || !p->pc || !p->pawn || p->id <= 0 || p->id >= players::kMaxPlayers) continue;
+        Arrival& a = g_arrivals[p->id];
+        if (a.pc != p->pc) a = Arrival{p->pc, nullptr, g_now, false};
+        if (a.pawn != p->pawn) { a.pawn = p->pawn; a.since = g_now; }
+        const FVector theirs = GetActorTransform(p->pawn).Translation;
+        if (leapt && Distance(theirs, g_leapFrom) < kTogether) Bring(p, at, "the mission moved it");
+        if (!a.done && !held && p->rxPackets && g_now - a.since > 3) {
+            a.done = true;
+            if (Distance(theirs, at.Translation) > kTogether) Bring(p, at, "joined far away");
+        }
+    }
+    g_leapPawn = pawn; g_leapFrom = at.Translation;
+}
+// The game has one name for a player's ship, "Your ship", and put it on everybody's. Use the player's.
+static void ShipNameTick(float dt) {
+    static float wait = 0;
+    static std::map<UObject*, std::string> named;
+    if ((wait -= dt) > 0) return;
+    wait = 1.f;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    AActor* mine = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
+    UClass* ship = FindClass("ESPawn");
+    if (!mine || !ship) return;
+    std::map<UObject*, std::string> now;
+    for (AActor* a : GetAllActorsOfClass(GetWorld(), ship)) {
+        UObject* ps = a && a != mine ? UE_FIELD(UObject*, a, es2off::APawn::PlayerState) : nullptr;
+        UObject* marker = ps ? UE_FIELD(UObject*, a, es2off::AESPawn::HUDMarker) : nullptr;
+        if (!marker) continue;
+        players::Player* p = players::ByPawn(a);
+        std::string name = RosterName(p ? p->id : 0);
+        if (name.empty()) name = UE_FIELD(FString, ps, es2off::APlayerState::PlayerNamePrivate).ToUtf8();
+        if (name.empty()) continue;
+        auto it = named.find(marker);
+        if (it == named.end() || it->second != name) {
+            uint8_t text[16] = {};              // FText; the old one's reference is simply not given back
+            FString s(name);
+            Rva<void*(void*, const FString*)>(es2rva::FText_FromString)(text, &s);
+            memcpy(reinterpret_cast<char*>(marker) + es2off::UHUDMarkerComponent::ScreenName, text, sizeof text);
+        }
+        now[marker] = name;
+    }
+    named.swap(now);
+}
+static void BringTick() {       // client
+    if (!g_bringDue) return;
+    g_bringDue = false;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    AActor* pawn = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
+    if (!pawn) return;
+    FTransform t = GetActorTransform(pawn);
+    t.Translation = g_bring.Translation; t.Rotation = g_bring.Rotation;
+    SetActorTransform(pawn, t, false, 1 /*TeleportPhysics*/);
+    LOGF("[coop] moved to the host's ship");
+}
+
 static void Tick(float dt) {
     g_now += dt;
     UWorld* w = GetWorld();
@@ -540,7 +643,12 @@ static void Tick(float dt) {
         loot::Reset();
         players::Reset();
         g_remoteNames.clear();
-        if (r == Role::Client) authority::PruneWidgetStacks();
+        if (r == Role::Client) {
+            authority::PruneWidgetStacks();
+            // The dialog queue outlives the map, but the sound the line at its head is waiting for does not: whoever
+            // joined out of a scene of their own never heard another word.
+            Rva<void(bool)>(es2rva::UDialogManager_ClearDialogQueue)(false);
+        }
         ResetGuidLookup();
         combat::OnWorldChanged();     // pointer-keyed caches (NPC state, HUD/pawn latches) must not survive a map
         loadout::OnWorldChanged();
@@ -561,6 +669,8 @@ static void Tick(float dt) {
     travel::Tick(dt, r == Role::Host);
     if (r == Role::None) return;
     NoticeTick();
+    if (r == Role::Client) BringTick();
+    ShipNameTick(dt);
     if (uint32_t freed = players::Refresh()) {
         // A slot that went away is reused by the next joiner: nothing keyed on the id may survive it.
         for (int id = 0; id < players::kMaxPlayers; ++id)
@@ -575,6 +685,7 @@ static void Tick(float dt) {
         EnforceMovementAuthority();
         HostVersionTick();
         SmoothRemotePawns(dt);
+        KeepTogetherTick();
         combat::Tick(dt, true);
         loadout::HostTick(dt);
         world_state::Tick(dt, true);

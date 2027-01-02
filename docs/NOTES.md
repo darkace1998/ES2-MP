@@ -1330,6 +1330,14 @@ Everything a menu does changes only the client's own `UPlayerData`. Three things
 - **Dialogs in menus run on `UESGameInstance::MenuTimerManager`**, which nothing makes tick on a client (no game mode).
   The mod calls `RegisterMenuTimerManagerTickFunction` once per world.
 
+- **Story films** are the map `Cinematics?Movie=<n>`. The player there is a `DefaultPawn`, not an `AESPawn`: reading its
+  ShipData crashed `AmmoTick` in v0.3.5. Nobody hosts or joins there (`IsFilmMap` in `travel.cpp`).
+- **`UGameplayStatics::OpenLevel` takes its FString by value**: the callee frees it, so empty ours after the call.
+- **Mission steps are actors that only the host spawns.** The client has the records but not the actors the HUD is fed
+  from, hence `HUDT`. Tutorial hints go through `LIB_F_UI.ShowTutorialMessage`, built per mission; not mirrored.
+- **Scenes fly the host's own ship**, with `bIsMovementBlocked` set meanwhile. `KeepTogetherTick` compares before and after.
+- **The dialog queue outlives the map**, the sound its first line waits for does not. Cleared when a client changes world.
+
 **Spawning any ship docks the host again.** `SpawnDefaultPawnAtTransform_Implementation` ends with
 `ADockableStation::DockPlayer` when `UPlayerData` says docked; 0.5 s later `ImmediateDock` takes the lock on the host's
 controls a second time. Skipped while a remote player's ship spawns (`H_DockPlayer`).
