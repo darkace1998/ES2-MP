@@ -9,6 +9,8 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.7] - 2027-01-02
+
 ### Fixed
 - **A joined player saw every ship, their own included, with the game's stock parts and colours.** All players' ships now
   look on every machine the way their owner built them.
