@@ -77,6 +77,7 @@ static int g_reconnectTries = 0;
 // that we left under our own steam and rejoin once we are out of the station again.
 static bool g_leftSession = false;        // client -> standalone seen; still waiting to see where we land
 static bool g_dockedAway = false;
+static std::string g_sessionMap;          // the map we share with the host
 static std::string g_dockedMap;           // the station/cinematic map we left into
 static int g_lastNetMode = -1;
 static bool g_wasInSession = false;       // client: the host answered on the connection we are (or were) on
@@ -230,7 +231,7 @@ void Tick(float dt, bool isHost) {
     //
     // Only a session the host answered in can be left: a failed `open` makes the same Client -> Standalone
     // edge, and taking it for a dock armed a rejoin on the player's next solo jump.
-    if (nm == 3 && coop::Welcomed()) g_wasInSession = true;
+    if (nm == 3 && coop::Welcomed()) { g_wasInSession = true; if (inGameplayMap) g_sessionMap = world; }
     if (g_lastNetMode == 3 && nm == 0 && g_wasInSession && !g_hostAddr.empty() && g_reconnectAt == 0 && !g_dockedAway)
         g_leftSession = true;
     if (nm == 0) g_wasInSession = false;
@@ -246,6 +247,14 @@ void Tick(float dt, bool isHost) {
             // "left the session for 'EntryMap' (docked?)" before this check existed.
             LOGF("[travel] left the session for the main menu — not rejoining");
             g_leftSession = false;
+        } else if (inGameplayMap && world == g_sessionMap) {
+            // Launching from a station in another ship: ES2 reloads the location (ReloadLocationAfterShipChange),
+            // which for a client is a solo copy of the map it was already on. Waiting for the NEXT map, as after a
+            // trip to some other one, would leave the player alone in there for good.
+            g_leftSession = false;
+            g_reconnectAt = g_now + kDockReturnSettle;
+            g_reconnectTries = 0;
+            LOGF("[travel] reloaded %s in another ship — rejoining %s in %.0fs", world.c_str(), g_hostAddr.c_str(), kDockReturnSettle);
         } else if (inGameplayMap) {
             g_leftSession = false;
             g_dockedAway = true;
@@ -349,6 +358,27 @@ static void CmdLocations(const console::Args& a, std::string& out) {
     }
 }
 
+// stations [filter] -- where there is something to dock at.
+static void CmdStations(const console::Args& a, std::string& out) {
+    UObject* gd = Rva<std::remove_pointer_t<Fn_GetGameData>>(es2rva::UGameData_GetSingleton)();
+    if (!gd) { out = "no UGameData\n"; return; }
+    // TMap<FName, FDockableStationTemplate>: a sparse array of {key, value, two hash links}, filled once from a table.
+    struct RawArray { char* Data; int32_t Num; int32_t Max; };
+    RawArray& map = UE_FIELD(RawArray, gd, es2off::UGameData::DockableStationTemplates);
+    constexpr size_t kKey = sizeof(FName), kElement = (kKey + es2off::FDockableStationTemplate::__size + 8 + 7) & ~size_t(7);
+    const std::string filter = a.size() > 1 ? a[1] : "";
+    for (int i = 0; i < map.Num; ++i) {
+        char* st = map.Data + (size_t)i * kElement + kKey;
+        const std::string id = UE_FIELD(FName, st, es2off::FDockableStationTemplate::ID).ToString();
+        const std::string loc = UE_FIELD(FName, st, es2off::FDockableStationTemplate::LocationID).ToString();
+        if (!filter.empty() && id.find(filter) == std::string::npos && loc.find(filter) == std::string::npos) continue;
+        out += Format("  %-24s location=%-12s ships=%d repair=%d%s\n", id.c_str(), loc.c_str(),
+                      UE_FIELD(int32_t, st, es2off::FDockableStationTemplate::MaxShipsForSale),
+                      (int)UE_FIELD(bool, st, es2off::FDockableStationTemplate::CanRepair),
+                      UE_FIELD(bool, st, es2off::FDockableStationTemplate::bHideOnMap) ? " (hidden)" : "");
+    }
+}
+
 // ---------------------------------------------------------------- commands
 static void CmdTravelTo(const console::Args& a, std::string& out) {
     if (a.size() < 2) { out = "usage: goto <LocationID>   (host: co-op travel; client: ask the host)\n"; return; }
@@ -380,6 +410,7 @@ static void CmdTravelInfo(const console::Args& a, std::string& out) {
 void Register() {
     console::Register("goto", "goto <LocationID> - travel to a location (host travels everyone; client asks the host)", CmdTravelTo);
     console::Register("locations", "locations [filter] - list location IDs you can 'goto'", CmdLocations);
+    console::Register("stations", "stations [filter] - list the stations you can dock at and where they are", CmdStations);
     console::Register("travelinfo", "travelinfo [coop 0/1|originshift 0/1] - co-op travel + world origin state", CmdTravelInfo);
 }
 void OnInit() {

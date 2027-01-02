@@ -115,6 +115,16 @@ static void H_RestartPlayer(AGameModeBase* gm, void* c) {
 // pawn's ShipData from the process-global UPlayerData. When it runs for a joining CLIENT that clobbers
 // the host's own game-mode state (out-of-bounds checks, jump handling and more then act on the wrong
 // pawn). So for a remote controller we snapshot those fields, and restore them afterwards.
+//
+// If the (host's) player is docked, the spawn also has the station dock them at once: how a loaded save resumes. For a
+// joining player that docked the host a second time -- the lock on their controls was taken twice and released once, so
+// after launching they could neither steer nor shoot.
+static bool g_remoteSpawn = false;
+static void (*o_DockPlayer)(void* station, float delay) = nullptr;
+static void H_DockPlayer(void* station, float delay) {
+    if (g_remoteSpawn) { LOGF("[net] the host stays docked as they are while another player's ship spawns"); return; }
+    o_DockPlayer(station, delay);
+}
 static void* H_SpawnDefaultPawnAtTransform(AGameModeBase* gm, void* c, const FTransform* t) {
     bool remote = c && UE_FIELD(void*, c, es2off::APlayerController::NetConnection) != nullptr;
     LOGF("[net] ES SpawnDefaultPawnAtTransform controller=%s remote=%d at (%.0f,%.0f,%.0f)",
@@ -130,7 +140,9 @@ static void* H_SpawnDefaultPawnAtTransform(AGameModeBase* gm, void* c, const FTr
         if (pl) substituting = loadout::BeginSubstitution(pl->id);
     }
 
+    g_remoteSpawn = remote;
     void* r = o_SpawnDefaultPawnAtTransform(gm, c, t);
+    g_remoteSpawn = false;
 
     if (substituting) loadout::EndSubstitution();
     if (remote && gm) {
@@ -304,6 +316,7 @@ void OnInit() {
     hooks::Install("AGameModeBase::PostLogin", es2rva::AGameModeBase_PostLogin, (void*)&H_PostLogin, (void**)&o_PostLogin);
     hooks::Install("AGameModeBase::RestartPlayer", es2rva::AGameModeBase_RestartPlayer, (void*)&H_RestartPlayer, (void**)&o_RestartPlayer);
     hooks::Install("AESGameModeBase::SpawnDefaultPawnAtTransform", es2rva::AESGameModeBase_SpawnDefaultPawnAtTransform_Implementation, (void*)&H_SpawnDefaultPawnAtTransform, (void**)&o_SpawnDefaultPawnAtTransform);
+    hooks::Install("ADockableStation::DockPlayer", es2rva::ADockableStation_DockPlayer, (void*)&H_DockPlayer, (void**)&o_DockPlayer);
     hooks::Install("APlayerController::ServerChangeName_Implementation", es2rva::APlayerController_ServerChangeName_Implementation, (void*)&H_ServerChangeName, (void**)&o_ServerChangeName);
     hooks::Install("APlayerController::ClientMessage_Implementation", es2rva::APlayerController_ClientMessage_Implementation, (void*)&H_ClientMessage, (void**)&o_ClientMessage);
     hooks::Install("UWorld::SetGameMode", es2rva::UWorld_SetGameMode, (void*)&H_SetGameMode, (void**)&o_SetGameMode);

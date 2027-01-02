@@ -9,7 +9,9 @@ IN PLACE: no level change, nobody disconnects.
 `--jump <LocationID>` ends by docking the client and jumping the host there: the client has to follow and arrive
 undocked.
 
-Usage: dock-test.py [cycles=2] [--jump <LocationID>]        exit 0 = pass, 1 = fail, 2 = could not test (no station here)
+`--all` visits every station of the location once instead.
+
+Usage: dock-test.py [cycles=2] [--jump <LocationID>] [--all]        exit 0 = pass, 1 = fail, 2 = could not test (no station here)
 """
 import math, os, re, socket, struct, sys, time
 
@@ -36,6 +38,7 @@ results = []
 def check(ok, what):
     results.append(ok)
     print(('PASS  ' if ok else 'FAIL  ') + what, flush=True)
+    return ok
 
 
 def addr(c, cls, name=''):
@@ -103,12 +106,25 @@ def guns(pid):
     return hot
 
 
+def stations(pid):
+    """{station id: address} of what player pid's machine can dock at here."""
+    found = re.findall(r'^([0-9A-F]{16})\s', con[pid]('actors DockableStation 40'), re.M)
+    return {prop(con[pid], a, 'StationID'): a for a in found}
+
+
+STATION = None          # which one dock() uses; None = the first
+
+
+def station(pid):
+    return stations(pid).get(STATION) if STATION else addr(con[pid], 'DockableStation')
+
+
 def dock(pid):
-    con[pid](f"call 0x{addr(con[pid], 'DockableStation')} PlayerConfirmDocking null null")
+    con[pid](f'call 0x{station(pid)} PlayerConfirmDocking null null')
 
 
 def undock(pid):
-    con[pid](f"call 0x{addr(con[pid], 'DockableStation')} Undock")
+    con[pid](f'call 0x{station(pid)} Undock')
 
 
 def after(pid, who):
@@ -120,6 +136,23 @@ def after(pid, who):
     check(connected(), f'{who}: still in the session')
     wait(lambda: apart(pid) < 2000, 10); g = apart(pid)
     check(g < 2000, f'{who}: both machines agree where the ship is again (gap {g:.0f})')
+
+
+def tour(limit):
+    """One visit per station here: the client to each, the host to the first."""
+    global STATION
+    ids = stations(1)
+    check(set(ids) == set(stations(0)), f'both machines have the same stations: {sorted(ids)}')
+    for n, STATION in enumerate(sorted(ids)[:limit]):
+        for pid, who in ((1, 'client'), (0, 'host')) if n == 0 else ((1, 'client'),):
+            who = f'{STATION}, {who}'
+            dock(pid)
+            if not check(wait(lambda: docked(pid), 40), f'{who}: docks'): continue
+            time.sleep(3)
+            wait(lambda: apart(pid) < 2000, 8)
+            check(connected() and apart(pid) < 2000, f'{who}: still in the session, ship in the same place (gap {apart(pid):.0f})')
+            undock(pid); after(pid, who)
+    STATION = None
 
 
 def jump_while_docked(loc):
@@ -139,6 +172,9 @@ def main():
     if not connected(): print('no two-player session'); return 2
     if not all(addr(con[p], 'DockableStation') for p in con): print('no station here'); return 2
     if any(docked(p, 1) for p in con): print('someone is docked already'); return 2
+    if '--all' in args:
+        tour(40)
+        cycles = 0
     for n in range(cycles):
         for pid, who in ((1, 'client'), (0, 'host')):
             t0 = time.time()
@@ -154,6 +190,9 @@ def main():
             wait(lambda: apart(pid) < 2000, 10); g = apart(pid)
             check(g < 2000, f'{who}: both machines have the ship at the station (gap {g:.0f})')
             undock(pid); after(pid, who)
+    if '--all' in args:
+        print(f'{sum(results)}/{len(results)} checks passed')
+        return 0 if all(results) else 1
     dock(0); dock(1)
     check(wait(lambda: docked(0) and docked(1), 30), 'both: docked at the same time')
     time.sleep(2); check(connected(), 'both: still connected while docked')

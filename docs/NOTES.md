@@ -1300,3 +1300,36 @@ To check live, besides `verify.py --travel`:
 - skip a cutscene on the host while the client is still loading it;
 - damage a few enemies with the client: bars, aim and locks still depend on the component lookups;
 - `goto` from the client's console still takes both along.
+
+## Station menus for a client (2027-01-02)
+
+Everything a menu does changes only the client's own `UPlayerData`. Three things have to reach the host:
+
+- **Gear.** The ship used to be sent once per session. `RefitTick` exports it again when a station visit or a menu with
+  a mouse cursor has been closed for 1 s and sends it if `ShipKey` (`ship_text.h`) differs. Cargo is left out of the
+  comparison: the host has no use for it. The host swaps the pawn and keeps its place and condition.
+- **Repairs.** `RepairCurrentPlayerShip[Completely]` heals the client's own pawn, which the host's next `HP` message
+  overwrites. The client sends `FIX|hull|armor`; the host only ever raises the ratios.
+- **Ship change.** `ReloadLocationAfterShipChange` opens the SAME map standalone, which looked like leaving for a
+  station interior. Landing alone on the session's own map now arms the reconnect.
+
+**Spawning any ship docks the host again.** `SpawnDefaultPawnAtTransform_Implementation` ends with
+`ADockableStation::DockPlayer` when `UPlayerData` says docked; 0.5 s later `ImmediateDock` takes the lock on the host's
+controls a second time. Skipped while a remote player's ship spawns (`H_DockPlayer`).
+
+**A station can hang on a ship that is not replicated** (`BP_Ship_Tareen_C_1`, S01L01, `bReplicates` off). Each machine
+simulates its own copy, and the host's docked ship arriving by replication set the client's copy drifting.
+`FindStationCarriers` takes such copies out of the simulation.
+
+Gotchas:
+- **Oversized stacks in a save can crash the game, with or without a session.** A save with 4,000 `augment_part` in two
+  slots is fine until one more is collected: `UInventory::ChangeItemAmountOfType` splits them into ~1,345 slots, and the
+  in-game menu built on the next map load makes ~1,000 UObjects per slot, past the 2,162,688 limit. Reproduced solo.
+  Looked like a ship-change bug because a part happened to float near the station.
+- Open: twice on 2027-01-02 a map unload crashed in `FMovieSceneEntitySystemGraph::Shutdown` (write to 0x28: a graph
+  node whose system is already gone), once solo, once as host. 29 further solo jumps each on v0.3.3 and on this build
+  did not reproduce it. The mod does not touch the sequencer; cause unknown.
+- `uiwatch on` logs every 1,000th widget made in one frame, so a burst that kills the game can still be read.
+- `props` cuts long arrays off after about nine entries; count with the `[N]` or use `shipdata export`.
+- Autosaves push the oldest ones out: a pinned test save can vanish from `SaveGames`, and `LoadGame` on a missing file
+  is a fatal error.

@@ -15,10 +15,22 @@ it is regenerated and rebuilt.
 - **While the host was docked, other players saw the host's ship back where it was before docking.** The mod's ship
   smoothing kept moving the docked ship to an outdated position.
 - A client that was docked when the host jumped still counted as docked after following.
+- **Gear a joined player changed in a station or in the inventory never reached the host**, which kept using the
+  ship from when the player joined. The host now gets the new ship when the menu closes or the player launches.
+- **A joined player's repairs were undone** a moment later, because the host never heard about them.
+- **Launching in another ship dropped a joined player out of the session.** They now rejoin by themselves after about
+  half a minute, in the new ship.
+- **A player joining while the host was docked left the host unable to steer or shoot after launching**, for the rest
+  of the session. The same happened after the host launched in another ship.
+- **Docking at a station carried by a ship** (Tareen's, at the home base): the joined player's copy of that ship
+  drifted away and took the host's docked ship along.
 
 ### Added
 - `scripts/dock-test.py`: docks and undocks host and client for real, alone, together, and with the host jumping
   away from a docked client (`--jump`).
+- `scripts/station-test.py`: what a joined player does in a station menu (gear, repairs, launching in another ship)
+  has to reach the host. `dock-test.py --all` visits every station of a location.
+- Console commands `stations` (every station and where it is) and `ships buy` (test aid: buy a ship while docked).
 - `scripts/leave-test.py`: a client follows a jump, returns to the main menu and loads a save.
 
 ## [0.3.3] - 2027-01-01

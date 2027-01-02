@@ -15,6 +15,7 @@
 // static/free function it is the first argument, (sret, ...); for a MEMBER function `this` stays in RCX
 // and the sret pointer follows it, (this, sret, ...) — see FShipData::GetShipDataState below.
 // GetCurrentShip is static, so it is simply (sret).
+#include "ship_text.h"
 #include "loadout.h"
 #include "text_chunks.h"
 #include "coop.h"
@@ -92,6 +93,7 @@ static constexpr double kAckTimeout = 10.0;
 static constexpr int kMaxResends = 3;
 static constexpr size_t kChunk = 480;             // conservative: stays well inside one reliable bunch
 static bool g_sentThisSession = false;
+static std::string g_sentShip;                    // the ship as last sent, to tell whether it changed since
 static std::string g_tweakFrom, g_tweakTo;   // provenance test: rewrite the blob before sending
 
 // host-side receive state
@@ -100,7 +102,7 @@ static std::map<int, ShipReceive> g_recvBuf;
 static constexpr size_t kMaxShipText = 512 * 1024;       // real ships are 15-25 KB
 // host-side respawn scheduling: a client's ship blob only arrives after its pawn was already spawned,
 // so once it lands we rebuild that player's pawn with the substitution armed.
-struct Respawn { double at = 0; bool armed = false; int tries = 0; };
+struct Respawn { double at = 0; bool armed = false; int tries = 0; bool refit = false; };   // refit: same place, same condition
 static std::map<int, Respawn> g_respawn;
 static std::map<int, bool> g_applied;
 // Who the stash in each slot belongs to (see OnPlayerJoined).
@@ -615,9 +617,14 @@ void ClientBuildWeaponsTick() {
 }
 
 // ---------------------------------------------------------------- transport
+// The host never looks into a client's cargo hold, and a full one can dwarf the ship (4000 parts that ES2 split into
+// stacks: 358 KB, close to kMaxShipText), so a big one stays home.
+static constexpr size_t kTrimCargoAbove = 64 * 1024;
 static bool StartSend() {
     std::string text, err;
     if (!ExportLocalShip(text, err)) { LOGF("[loadout] export failed: %s", err.c_str()); return false; }
+    g_sentShip = text;
+    if (text.size() > kTrimCargoAbove) text = es2coop::WithoutExportField(text, "Cargo");
     if (!g_tweakFrom.empty()) {
         size_t n = 0, pos = 0;
         while ((pos = text.find(g_tweakFrom, pos)) != std::string::npos) { text.replace(pos, g_tweakFrom.size(), g_tweakTo); pos += g_tweakTo.size(); ++n; }
@@ -638,7 +645,90 @@ static bool StartSend() {
 // 60), and it turns the transfer into a rounding error next to the rest of the join.
 static int g_chunksPerTick = 8;
 
+// ---------------------------------------------------------------- refit (client)
+//
+// The ship used to be sent once per session, so whatever a client bought, fitted or restocked afterwards existed on its
+// own screen only: the host, which decides what every shot does, went on with the ship from the join. Gear changes in
+// menus, so when one closes -- after a station visit, once the launch is over -- compare, and send a changed ship.
+static bool g_menuOpen = false, g_visitedStation = false;
+static float g_menuClosedFor = 0;
+static uint64_t g_refitsSent = 0;
+static void RefitTick(float dt) {
+    if (!g_sentThisSession || g_sentShip.empty() || g_awaitAck || !g_sendChunks.empty()) return;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    UObject* pd = Rva<UObject*()>(es2rva::UGameplayLib_GetPlayerData)();
+    if (!pc || !pd || !UE_FIELD(AActor*, pc, es2off::AController::Pawn)) return;
+    const bool docked = !UE_FIELD(FName, pd, es2off::UPlayerData::CurrentDockingPoint).IsNone() ||
+                        UE_FIELD(bool, pd, es2off::UPlayerData::bDockingInProgress);
+    const bool menu = (UE_FIELD(uint8_t, pc, es2off::APlayerController::bShowMouseCursor_off) & es2off::APlayerController::bShowMouseCursor_mask) != 0;
+    if (docked) g_visitedStation = true;
+    if (docked || menu || UE_FIELD(bool, pc, es2off::AESPlayerController::bIsMovementBlocked)) {
+        g_menuOpen = g_menuOpen || docked || menu;
+        g_menuClosedFor = 0;
+        return;
+    }
+    if (!g_menuOpen) return;
+    g_menuClosedFor += dt;
+    if (g_menuClosedFor < 1.f) return;
+    const bool supplies = g_visitedStation;
+    g_menuOpen = g_visitedStation = false;
+    std::string now, err;
+    if (!ExportLocalShip(now, err)) { LOGF("[loadout] could not check our ship for changes: %s", err.c_str()); return; }
+    if (es2coop::ShipKey(now, supplies) == es2coop::ShipKey(g_sentShip, supplies)) return;
+    LOGF("[loadout] our ship changed (%s) -- telling the host", supplies ? "station visit" : "inventory");
+    if (StartSend()) ++g_refitsSent;
+}
+
+// Repairs: ES2 repairs this machine's ship, but the host owns everyone's hitpoints and its next update undid it.
+using Fn_RepairShip = void (*)(const UObject* wco, float hull, float armor, int hullCredits, int armorCredits);
+using Fn_RepairCompletely = bool (*)(const UObject* wco, int hullCredits, int armorCredits);
+static Fn_RepairShip o_RepairShip = nullptr;
+static Fn_RepairCompletely o_RepairCompletely = nullptr;
+static void ReportRepair() {
+    if (coop::CurrentRole() != coop::Role::Client) return;
+    std::string text, err;
+    if (!ExportLocalShip(text, err)) { LOGF("[loadout] repair not reported: %s", err.c_str()); return; }
+    const size_t at = text.rfind(",Health=");           // the ship's own, behind its inventory; a full one is left out
+    const std::string tail = at == std::string::npos ? std::string() : text.substr(at);
+    const float hull = ParseRatio(tail, "Health="), armor = ParseRatio(text, "ArmorRatio=");
+    LOGF("[loadout] repaired: hull=%.3f armor=%.3f -- telling the host", hull, armor);
+    coop::SendToServer(Format("FIX|%.4f|%.4f", hull < 0.f ? 1.f : hull, armor < 0.f ? 1.f : armor));
+}
+static void H_RepairShip(const UObject* wco, float hull, float armor, int hullCredits, int armorCredits) {
+    o_RepairShip(wco, hull, armor, hullCredits, armorCredits);
+    ReportRepair();
+}
+static bool H_RepairCompletely(const UObject* wco, int hullCredits, int armorCredits) {
+    const bool ok = o_RepairCompletely(wco, hullCredits, armorCredits);
+    if (ok) ReportRepair();
+    return ok;
+}
+// Host: repairs to carry out. Setting hitpoints runs Blueprint, so it waits for the tick.
+static std::map<int, Condition> g_repairs;
+static void SetRatio(AActor* pawn, const char* cls, float ratio) {
+    UObject* comp = ComponentOfClass(pawn, cls);
+    UFunction* fn = comp ? FindFunction(comp, "SetCurrentHitpointsWithRatio") : nullptr;
+    if (fn) { float r = ratio; ProcessEvent(comp, fn, &r); }
+}
+static float RatioOf(AActor* pawn, const char* cls) {
+    UObject* comp = ComponentOfClass(pawn, cls);
+    return comp ? UE_FIELD(float, comp, es2off::UHealthComponent::HitpointRatio) : -1.f;
+}
+static void RepairTick() {
+    std::map<int, Condition> due;
+    due.swap(g_repairs);
+    for (auto& [id, c] : due) {
+        players::Player* pl = players::ById(id);
+        AActor* pawn = pl && pl->pc ? UE_FIELD(AActor*, pl->pc, es2off::AController::Pawn) : nullptr;
+        if (!pawn || RatioOf(pawn, "HealthComponent") <= 0.f) continue;      // destroyed meanwhile: the respawn repairs
+        if (c.health > RatioOf(pawn, "HealthComponent")) SetRatio(pawn, "HealthComponent", c.health);
+        if (c.armor > RatioOf(pawn, "ArmorComponent")) SetRatio(pawn, "ArmorComponent", c.armor);
+        LOGF("[loadout] player %d repaired their ship (hull=%.3f armor=%.3f)", id, c.health, c.armor);
+    }
+}
+
 void ClientTick(float dt) {
+    RefitTick(dt);
     if (g_sendChunks.empty()) {
         if (!g_awaitAck) return;
         g_ackWait += dt < 0.25f ? dt : 0.25f;      // one long loading frame is not ten seconds of silence
@@ -669,6 +759,13 @@ void ClientTick(float dt) {
 }
 
 bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
+    if (op == "FIX") {
+        float hull = -1.f, armor = -1.f;
+        players::Player* pl = players::ByController(from);
+        if (pl && sscanf(body.c_str(), "%f|%f", &hull, &armor) == 2 && hull >= 0.f && hull <= 1.f && armor >= 0.f && armor <= 1.f)
+            g_repairs[pl->id] = Condition{hull, armor};
+        return true;
+    }
     if (op != "SD") return false;
     int seq = 0, total = 0;
     size_t p1 = body.find('|'); if (p1 == std::string::npos) return true;
@@ -689,10 +786,13 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
     rx.text += payload;
     ++rx.next;
     if (seq + 1 >= total) {
+        const auto had = g_stash.find(pl->id);
+        const bool changed = had == g_stash.end() || had->second != rx.text;      // not merely sent again for want of an answer
         StashForPlayer(pl->id, rx.text);
         rx = ShipReceive{{}, -1};
         coop::SendToClient(from, "SDOK|1");
         if (g_enabled && !g_applied[pl->id]) g_respawn[pl->id] = Respawn{g_hostNow + 0.2, true};
+        else if (g_enabled && changed) g_respawn[pl->id] = Respawn{g_hostNow + 0.2, true, 0, true};
     }
     return true;
 }
@@ -884,6 +984,7 @@ static void CmdReticle(const console::Args&, std::string& out) {
 void HostTick(float dt) {
     g_hostNow += dt;
     if (g_hostNow >= g_speedCheckAt) { g_speedCheckAt = g_hostNow + 1.0; LocalShipSpeedTick(); }
+    RepairTick();
     if (g_respawn.empty()) return;
     for (auto it = g_respawn.begin(); it != g_respawn.end(); ) {
         if (!it->second.armed || g_hostNow < it->second.at) { ++it; continue; }
@@ -907,6 +1008,20 @@ void HostTick(float dt) {
             // Spawn + possess the new ship FIRST, then retire the placeholder: the controller must never
             // be left without a pawn, or the client's HUD tick faults.
             AActor* oldPawn = UE_FIELD(AActor*, pl->pc, es2off::AController::Pawn);
+            // A refit happens in mid-flight: the new ship takes over where the old one is, as damaged as it is.
+            const bool refit = it->second.refit;
+            FTransform where{};
+            Condition live{}; float shield = 1.f;
+            if (refit) {
+                if (!oldPawn || RatioOf(oldPawn, "HealthComponent") <= 0.f) {
+                    LOGF("[loadout] player %d: no flying ship to refit — the next one will have the new gear", id);
+                    it = g_respawn.erase(it);
+                    continue;
+                }
+                where = GetActorTransform(oldPawn);
+                live = Condition{RatioOf(oldPawn, "HealthComponent"), RatioOf(oldPawn, "ArmorComponent")};
+                shield = RatioOf(oldPawn, "ShieldComponent");
+            }
             LOGF("[loadout] player %d: restarting with their own ship (old pawn %s)", id, GetName((UObject*)oldPawn).c_str());
             // AGameModeBase::RestartPlayerAtTransform only spawns when the controller has NO pawn
             // (`if (NewPlayer->GetPawn() == nullptr && ...)`), so unpossess first. Both calls happen in
@@ -931,14 +1046,19 @@ void HostTick(float dt) {
             }
             // Their ship, their condition -- not the host's. Through ES2's own setter so the bars and
             // delegates follow (a raw field write leaves the HUD stale).
-            Condition c = g_condition[id];
-            if (g_repairOnJoin) { c.health = 1.f; c.armor = 1.f; }
+            Condition c = refit ? live : g_condition[id];
+            if (refit) {
+                FTransform t = GetActorTransform(newPawn);
+                t.Translation = where.Translation; t.Rotation = where.Rotation;
+                SetActorTransform(newPawn, t, false, 1 /*TeleportPhysics*/);
+            }
+            if (!refit && g_repairOnJoin) { c.health = 1.f; c.armor = 1.f; }
             // The blob carries no shield ratio -- shields are not saved condition, they regenerate --
             // so bring it up with the hull, which is what the death respawn already does. Left alone it
             // comes up near empty and reads as "my shield is broken" on a freshly joined ship.
             for (auto& [cls, ratio] : {std::pair<const char*, float>{"HealthComponent", c.health},
                                        std::pair<const char*, float>{"ArmorComponent", c.armor},
-                                       std::pair<const char*, float>{"ShieldComponent", 1.f}}) {
+                                       std::pair<const char*, float>{"ShieldComponent", shield}}) {
                 if (ratio < 0.f) continue;
                 if (UObject* comp = ComponentOfClass(newPawn, cls)) {
                     if (UFunction* fn = FindFunction(comp, "SetCurrentHitpointsWithRatio")) {
@@ -995,8 +1115,44 @@ static bool SetCurrentShipIndex(int idx) {
     return true;
 }
 
+// Test aid: what the "buy ship" button of the station we are docked at does. ES2 takes the whole FShipData by value,
+// which `call` cannot pass.
+static void BuyShip(int n, int mode, std::string& out) {
+    UObject* sdStruct = Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FShipData_StaticStruct)();
+    UClass* stationCls = FindClass("DockableStation");
+    auto stations = stationCls ? GetAllActorsOfClass(GetWorld(), stationCls) : std::vector<AActor*>{};
+    UObject* lib = GetDefaultObject(FindClass("InventoryLib"));
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
+    if (!sdStruct || stations.empty() || !lib || !pc || !pd) { out += "no station here\n"; return; }
+    UFunction* list = FindFunction((UObject*)stations[0], "GetShipsForSale");
+    UFunction* buy = FindFunction(lib, "BuyShip");
+    if (!list || !buy) { out += "functions not found\n"; return; }
+    struct RawArray { char* Data; int32_t Num; int32_t Max; } ships{};
+    ProcessEvent((UObject*)stations[0], list, &ships);
+    for (int i = 0; i < ships.Num; ++i) {
+        UObject* item = UE_FIELD(UObject*, ships.Data + (size_t)i * kShipDataSize, es2off::FShipData::ShipItemInstance);
+        out += Format("  for sale [%d] %s\n", i, item ? UE_FIELD(FName, item, es2off::UItem::ItemTemplateID).ToString().c_str() : "?");
+    }
+    if (n >= 0 && n < ships.Num) {
+        // BuyShip(FShipData NewShipData, EShipBuyMode @0x3D0, FName StationID @0x3D4, AESPawn* @0x3E0) -> uint8 @0x3E8
+        alignas(16) uint8_t parms[1008] = {};
+        InitStruct(sdStruct, parms);
+        Rva<std::remove_pointer_t<Fn_ShipDataAssign>>(es2rva::FShipData_Assign)(parms, ships.Data + (size_t)n * kShipDataSize);
+        parms[0x3D0] = (uint8_t)mode;
+        *reinterpret_cast<FName*>(parms + 0x3D4) = UE_FIELD(FName, pd, es2off::UPlayerData::CurrentDockingPoint);
+        *reinterpret_cast<AActor**>(parms + 0x3E0) = UE_FIELD(AActor*, pc, es2off::AController::Pawn);
+        ProcessEvent(lib, buy, parms);
+        out += Format("BuyShip(%d, mode %d) -> %d\n", n, mode, (int)parms[0x3E8]);
+        DestroyStructAt(sdStruct, parms);
+    }
+    for (int i = 0; i < ships.Num; ++i) DestroyStructAt(sdStruct, ships.Data + (size_t)i * kShipDataSize);
+    if (ships.Data) Free(ships.Data);
+}
+
 static void CmdShips(const console::Args& a, std::string& out) {
-    if (a.size() > 1) {
+    if (a.size() > 1 && a[1] == "buy") BuyShip(a.size() > 2 ? atoi(a[2].c_str()) : -1, a.size() > 3 ? atoi(a[3].c_str()) : 0, out);
+    else if (a.size() > 1) {
         int idx = atoi(a[1].c_str());
         out += SetCurrentShipIndex(idx) ? Format("current ship set to %d\n", idx) : "invalid ship index\n";
     }
@@ -1176,7 +1332,7 @@ static void CmdShipData(const console::Args& a, std::string& out) {
 void Register() {
     console::Register("reticle", "reticle - why the client's reticle is or is not updating", CmdReticle);
     console::Register("shipdata", "shipdata [info|export|send|stash|apply <id>|weapons|devices|local|repair [id|all]|repairjoin 0/1|rate N|on|off] - per-player ship loadout", CmdShipData);
-    console::Register("ships", "ships [index] - list the ships this player owns / pick the one to fly", CmdShips);
+    console::Register("ships", "ships [index|buy [n] [mode]] - list the ships this player owns / pick the one to fly", CmdShips);
 }
 
 void OnInit() {
@@ -1186,6 +1342,9 @@ void OnInit() {
     hooks::Install("AESPawn::PostInitializeComponents", es2rva::AESPawn_PostInitializeComponents,
                    (void*)&H_PostInitComponents, (void**)&o_PostInitComponents);
     hooks::Install("AESPawn::BeginPlay", es2rva::AESPawn_BeginPlay, (void*)&H_BeginPlay, (void**)&o_BeginPlay);
+    hooks::Install("UGameplayLib::RepairCurrentPlayerShip", es2rva::UGameplayLib_RepairCurrentPlayerShip, (void*)&H_RepairShip, (void**)&o_RepairShip);
+    hooks::Install("UGameplayLib::RepairCurrentPlayerShipCompletely", es2rva::UGameplayLib_RepairCurrentPlayerShipCompletely,
+                   (void*)&H_RepairCompletely, (void**)&o_RepairCompletely);
     hooks::Install("APawn::EndPlay", es2rva::APawn_EndPlay, (void*)&H_PawnEndPlay, (void**)&o_PawnEndPlay);
 }
 
@@ -1203,6 +1362,7 @@ void MaybeSendOnJoin() {
 void ResetSession() {
     g_sentThisSession = false; g_sendChunks.clear(); g_sendNext = 0;
     g_awaitAck = false; g_ackWait = 0; g_resends = 0;
+    g_sentShip.clear(); g_menuOpen = g_visitedStation = false; g_menuClosedFor = 0; g_repairs.clear();
     g_stash.clear(); g_stashOwner.clear(); g_recvBuf.clear(); g_respawn.clear(); g_applied.clear(); g_condition.clear();
 }
 // The "done for this pawn" latches compare raw pointers. After a map change the allocator can hand

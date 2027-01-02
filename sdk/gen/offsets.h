@@ -281,6 +281,7 @@ namespace es2off {
     constexpr uint32_t PlayerInput = 0x4A0; // TObjectPtr<UPlayerInput> (size 8) from APlayerController
     constexpr uint32_t CheatManager = 0x490; // TObjectPtr<UCheatManager> (size 8) from APlayerController
     constexpr uint32_t CheatClass = 0x498; // TSubclassOf<UCheatManager> (size 8) from APlayerController
+    constexpr uint32_t bShowMouseCursor_off = 0x5CC; constexpr uint32_t bShowMouseCursor_mask = 0x1; // unsigned : 1 @bit0 from APlayerController
   }
   namespace APlayerState {
     constexpr uint32_t __size = 992;
@@ -436,6 +437,7 @@ namespace es2off {
   }
   namespace AESPlayerController {
     constexpr uint32_t __size = 2960;
+    constexpr uint32_t bIsMovementBlocked = 0x7F7; // bool (size 1) from AESPlayerController
   }
   namespace AESGameModeBase {
     constexpr uint32_t __size = 1568;
@@ -503,6 +505,7 @@ namespace es2off {
     constexpr uint32_t XP = 0x12C; // float (size 4) from UPlayerData
     constexpr uint32_t CurrentDockingPoint = 0x1508; // FName (size 8) from UPlayerData
     constexpr uint32_t PreviousDockingPoint = 0x1518; // FName (size 8) from UPlayerData
+    constexpr uint32_t bDockingInProgress = 0x1970; // bool (size 1) from UPlayerData
   }
   namespace FTaskSaveGameData {
     constexpr uint32_t __size = 320;
@@ -538,6 +541,7 @@ namespace es2off {
   namespace UGameData {
     constexpr uint32_t __size = 1120;
     constexpr uint32_t Locations = 0x168; // TArray<FLocationData,TSizedDefaultAllocator<32> > (size 16) from UGameData
+    constexpr uint32_t DockableStationTemplates = 0x68; // TMap<FName,FDockableStationTemplate,FDefaultSetAllocator,TDefaultMapHashableKeyFuncs<FName,FDockableStationTemplate,0> > (size 80) from UGameData
   }
   namespace FLocationData {
     constexpr uint32_t __size = 448;
@@ -634,6 +638,15 @@ namespace es2off {
     constexpr uint32_t Devices = 0xB8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
     constexpr uint32_t Consumables = 0xC8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
     constexpr uint32_t Cargo = 0xD8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
+  }
+  namespace FDockableStationTemplate {
+    constexpr uint32_t __size = 192;
+    constexpr uint32_t ID = 0x0; // FName (size 8) from FDockableStationTemplate
+    constexpr uint32_t SystemID = 0x1C; // FName (size 8) from FDockableStationTemplate
+    constexpr uint32_t LocationID = 0x24; // FName (size 8) from FDockableStationTemplate
+    constexpr uint32_t bHideOnMap = 0x60; // bool (size 1) from FDockableStationTemplate
+    constexpr uint32_t CanRepair = 0x74; // bool (size 1) from FDockableStationTemplate
+    constexpr uint32_t MaxShipsForSale = 0x7C; // int (size 4) from FDockableStationTemplate
   }
   namespace FShipData {
     constexpr uint32_t __size = 976;

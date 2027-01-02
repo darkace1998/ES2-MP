@@ -217,7 +217,16 @@ static UObject* H_WBLCreate(UObject* worldCtx, const void* widgetClass, void* pc
         if (!pc) ++g_uiNoPC;
         else if (UE_FIELD(void*, pc, es2off::APlayerController::NetConnection)) ++g_uiRemote;
         else ++g_uiLocal;
-        ++g_uiByFrame[*Rva<uint64_t>(es2rva::GFrameCounter)];
+        // A burst that runs into the object limit kills the game inside this very frame, so report it as it grows.
+        const int inFrame = ++g_uiByFrame[*Rva<uint64_t>(es2rva::GFrameCounter)];
+        if (inFrame % 1000 == 0) {
+            std::vector<std::pair<int, std::string>> top;
+            for (const auto& [name, count] : g_uiCounts) top.push_back({count, name});
+            std::sort(top.rbegin(), top.rend());
+            std::string line = Format("[uiwatch] %d widgets in one frame:", inFrame);
+            for (size_t i = 0; i < top.size() && i < 8; ++i) line += Format(" %s=%d", top[i].second.c_str(), top[i].first);
+            LOGF("%s", line.c_str());
+        }
         if (g_uiTrace > 0) {
             --g_uiTrace;
             void* fr[16] = {};

@@ -931,6 +931,30 @@ static std::map<AActor*, NpcTarget> g_npcTargets;
 static std::vector<AActor*> g_npcCache;
 static double g_npcCacheAge = 0;
 
+// Some stations are carried by a ship that ES2 placed in the level and never replicates (Tareen's, in the home
+// base location). Each machine simulates its own copy, and a docking ship arriving by replication knocks the
+// client's loose: it drifted off at ~1200 units/s and took the host's docked ship along. Nothing moves such a
+// copy on purpose here, so keep its body out of the simulation.
+static std::vector<AActor*> g_stationCarriers;
+static void FindStationCarriers() {
+    g_stationCarriers.clear();
+    UClass* stationClass = FindClass("DockableStation");
+    UClass* pawnClass = FindClass("ESPawn");
+    if (!stationClass || !pawnClass) return;
+    for (AActor* st : GetAllActorsOfClass(GetWorld(), stationClass)) {
+        AActor* at = st;
+        for (int depth = 0; at && depth < 4; ++depth) {
+            UObject* root = UE_FIELD(UObject*, at, es2off::AActor::RootComponent);
+            UObject* parent = root ? UE_FIELD(UObject*, root, es2off::USceneComponent::AttachParent) : nullptr;
+            at = parent ? (AActor*)GetOuter(parent) : nullptr;      // a component's outer is the actor that owns it
+            if (at && IsA((UObject*)at, pawnClass)) {
+                if (!players::ByPawn(at)) g_stationCarriers.push_back(at);
+                break;
+            }
+        }
+    }
+}
+
 void NpcFollowTick(float dt) {
     if (coop::CurrentRole() != coop::Role::Client || dt <= 0) return;
     g_npcNow += dt;
@@ -945,8 +969,15 @@ void NpcFollowTick(float dt) {
         if (pawnClass)
             for (AActor* a : GetAllActorsOfClass(GetWorld(), pawnClass))
                 if (a && !players::ByPawn(a)) g_npcCache.push_back(a);
+        FindStationCarriers();
     }
     if (!g_npcFollow) return;
+
+    for (AActor* ship : g_stationCarriers)
+        if (ship && IsValidObject((UObject*)ship) && GetRole(ship) == 0 /*ROLE_None: not replicated*/ && IsSimulating(ship)) {
+            SetSimulate(ship, false);
+            LOGF("[combat] holding %s still: it carries a station and is not replicated", GetName((UObject*)ship).c_str());
+        }
 
     double a = dt * g_npcFollowRate;
     if (a > 1) a = 1;
@@ -1686,6 +1717,7 @@ void OnWorldChanged() {
     g_npcAim.clear(); g_npcLock.clear(); g_npcAutoAim.clear();
     g_npcTargets.clear(); g_npcCache.clear(); g_npcCacheAge = 0;
     g_npcHpLast.clear(); g_hostNpcCache.clear(); g_hostNpcCacheAge = 0; g_hostNpcCursor = 0;
+    g_stationCarriers.clear();
     g_ghostQueue.clear(); g_heldHp.clear();
     g_aim.clear(); g_playerAutoAim.clear(); g_playerLock.clear();
     g_playerTargetGuid.clear(); g_playerTargetSeen.clear();
