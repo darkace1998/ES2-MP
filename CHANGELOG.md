@@ -9,6 +9,8 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.5] - 2027-01-02
+
 ### Fixed
 - **Two players docked at the same station saw both ships inside each other.** Each now sees only their own in the hangar.
 - **Credits that a mission pays from its own script reached the host only** (the trader's 3,500 in "The Good, the Bad and
@@ -19,7 +21,8 @@ it is regenerated and rebuilt.
   empty, so the player saw missiles leave that could not hit anything. The host now takes over the player's count.
 
 ### Added
-- Console command `ships sell` (test aid), and `station-test.py` also checks missile counts.
+- `scripts/hangar-test.py` and `scripts/mission-pay-test.py`; `station-test.py` also checks missile counts.
+- Console command `ships sell` (test aid).
 
 ## [0.3.4] - 2027-01-02
 
