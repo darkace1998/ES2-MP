@@ -16,6 +16,7 @@ namespace menu { void Register(); void OnInit(); }
 #include "loadout.h"
 #include "travel.h"
 #include "world_state.h"
+#include "story.h"
 #include "loot.h"
 #include "respawn.h"
 #include "attribution.h"
@@ -88,6 +89,7 @@ DWORD WINAPI InitThread(LPVOID) {
     loadout::OnInit();
     travel::OnInit();
     world_state::OnInit();
+    story::OnInit();
     loot::OnInit();
     respawn::OnInit();
     attribution::OnInit();

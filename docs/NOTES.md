@@ -273,7 +273,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
   which costs one comparison once the lock is in place. SetLockedTarget does restart the missile lock, so
   carry `RemainingMissileLockTime` across the call.
 - **XP-on-kill is verified** (2026-08-24): a client's kill pays the client and not the host, checked by `verify.py`. Real kills award nothing in the test save for reasons that are ES2's design, not a bug — see the section below.
-- **Docking, stations, and mission *item* rewards** are not mirrored; `UMissionLib::AddNonItemRewards` is mapped (XP + credits + job score — it does *not* grant faction standing) but not yet hooked.
+- **Mission *item* rewards** given by a mission's script are mirrored (see "What the story hands out"); `UMissionLib::AddNonItemRewards` is mapped (XP + credits + job score — it does *not* grant faction standing) but not yet hooked.
 - ~~**Mission records that only one side has.**~~ Done 2026-10-01 — see "Task records the client's save lacks" below.
 
 ## Perf note (user tip): prefer `-dx11` (DXVK) over DX12 (vkd3d) on this machine.
@@ -1334,7 +1334,7 @@ Everything a menu does changes only the client's own `UPlayerData`. Three things
   ShipData crashed `AmmoTick` in v0.3.5. Nobody hosts or joins there (`IsFilmMap` in `travel.cpp`).
 - **`UGameplayStatics::OpenLevel` takes its FString by value**: the callee frees it, so empty ours after the call.
 - **Mission steps are actors that only the host spawns.** The client has the records but not the actors the HUD is fed
-  from, hence `HUDT`. Tutorial hints go through `LIB_F_UI.ShowTutorialMessage`, built per mission; not mirrored.
+  from, hence `HUDT`. Tutorial hints: see "What the story hands out".
 - **Scenes fly the host's own ship**, with `bIsMovementBlocked` set meanwhile. `KeepTogetherTick` compares before and after.
 - **The dialog queue outlives the map**, the sound its first line waits for does not. Cleared when a client changes world.
 
@@ -1358,3 +1358,35 @@ Gotchas:
 - `props` cuts long arrays off after about nine entries; count with the `[N]` or use `shipdata export`.
 - Autosaves push the oldest ones out: a pinned test save can vanish from `SaveGames`, and `LoadGame` on a missing file
   is a fatal error.
+
+## What the story hands out (`story.cpp`)
+
+- Op `ST|seq|total|chunk`, reassembled to `SHIP`, `DEV|id`, `TOK|id|value`, `ITEM|list|cat|index|<FItemState>`,
+  `HINT|id|delay` or `CARD|param=value...`. Only calls whose calling script is a `MissionTaskBase` count as the mission's.
+- A client close to the action runs the mission's script itself and often has the item, or shows the hint, already.
+  So items are skipped when one of that kind is held, and hints wait 1.5 s and are dropped when our own copy showed them.
+- `UPlayerData::ChangeToStolenOutlawShip` wipes **all ships, cargo and credits**. The client runs it only with at most one
+  ship, level 2 or below, and M001 not finished before this session (`world_state::FinishedWithHost`; the completion
+  message arrives just ahead of the ship). `ChangeToOkkarShip` and its way back, late in the story, are not mirrored.
+- `FindClass("X_C")` finds native classes only. Blueprint classes need the full path.
+
+## How a player's ship looks on a client
+
+- On the host a ship has its ShipData before its construction script runs; on a client it arrives after, so the parts stay
+  the Blueprint's stock ones. `loadout::BuildLook` calls `ApplyShipData`, then the ship's own `UpdateShip`. Without the
+  second the material instances of the old meshes stay in `OverrideMaterials` and the hull glows.
+- The host sends each player's ShipData to the others (`SHIPOF|<PlayerState id>|...`).
+
+## Where a joined player is put
+
+- `KeepTogetherTick` waits for the player's own ship (`loadout::Applied`); the stand-in pawn is replaced a moment later.
+- Free space is tested with sphere traces on the visibility channel; the other channels miss the rock in S01L11. Some rock
+  built for a scene has no collision at all. During a scene the place is therefore taken from the track the host's ship
+  has just flown.
+
+## Open screens at a map change
+
+ES2 keeps open screens in a list that outlives the map and empties it in `ESOpenLevel` and `AESGameModeBase::EndPlay`; a
+client goes through neither. The film's player controller pushes a screen in `BeginPlay`, ES2 asks the topmost old one for
+its player and crashes (`WidgetStacks::PushWidgetImplementation` -> `GetLocalPlayer`). `authority::CloseWidgets` empties
+the list before any `UEngine::Browse` of a client. `new-game-test.py` keeps a hint card open when the film starts.

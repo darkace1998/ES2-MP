@@ -17,6 +17,7 @@
 #include "hooks.h"
 #include "combat.h"
 #include "loadout.h"
+#include "story.h"
 #include "travel.h"
 #include "world_state.h"
 #include "loot.h"
@@ -441,6 +442,7 @@ bool OnClientMessage(APlayerController* toPC, const std::string& raw) {
     if (op == "ROSTER") { ApplyRoster(body); return true; }
     if (combat::OnClientOp(op, body)) return true;
     if (loadout::OnClientOp(op, body)) return true;
+    if (story::OnClientMessage(op, body)) return true;
     if (travel::OnClientOp(op, body)) return true;
     if (world_state::OnClientOp(op, body)) return true;
     if (loot::OnClientOp(op, body)) return true;
@@ -547,22 +549,78 @@ static void ApplyRoster(const std::string& body) {
 static constexpr double kLeap = 100000, kTogether = 300000;
 static AActor* g_leapPawn = nullptr;
 static FVector g_leapFrom{};
-struct Arrival { APlayerController* pc = nullptr; AActor* pawn = nullptr; double since = 0; bool done = false; };
+struct Arrival { APlayerController* pc = nullptr; AActor* pawn = nullptr; double since = 0, joined = 0; bool done = false, freed = false; };
 static Arrival g_arrivals[players::kMaxPlayers];
 static uint64_t g_brought = 0;
 static double Distance(const FVector& a, const FVector& b) {
     const double x = a.X - b.X, y = a.Y - b.Y, z = a.Z - b.Z;
     return sqrt(x * x + y * y + z * z);
 }
+// Does a ball of this radius get from one point to the other without touching anything but player ships?
+static bool FreePath(const FVector& from, const FVector& to, float radius) {
+    static UFunction* fn = nullptr;
+    UObject* lib = GetDefaultObject(FindClass("KismetSystemLibrary"));
+    if (!fn && lib) fn = FindFunction(lib, "SphereTraceSingle");
+    if (!fn) return true;
+    std::vector<AActor*> ships;
+    for (players::Player* p : players::All()) if (p->pawn) ships.push_back(p->pawn);
+    std::vector<uint8_t> parms(UE_FIELD(uint16_t, fn, es2off::UFunction::ParmsSize) + 32, 0);
+    bool* hit = nullptr;
+    for (auto& f : GetProperties((UStruct*)fn, false)) {
+        uint8_t* at = parms.data() + f.Offset;
+        if (f.Name == "WorldContextObject") *(UObject**)at = (UObject*)GetWorld();
+        else if (f.Name == "Start") *(FVector*)at = from;
+        else if (f.Name == "End") *(FVector*)at = to;
+        else if (f.Name == "Radius") *(float*)at = radius;
+        else if (f.Name == "ActorsToIgnore") *(TArray<AActor*>*)at = TArray<AActor*>{ships.data(), (int32_t)ships.size(), (int32_t)ships.size()};
+        else if (f.Name == "ReturnValue") hit = (bool*)at;
+    }
+    ProcessEvent(lib, fn, parms.data());        // TraceChannel 0: what blocks sight, rocks and stations included
+    return !hit || !*hit;
+}
+struct Axes { FVector fwd, right, up; };
+static Axes AxesOf(const FQuat& q) {
+    return {{1 - 2 * (q.Y * q.Y + q.Z * q.Z), 2 * (q.X * q.Y + q.W * q.Z), 2 * (q.X * q.Z - q.W * q.Y)},
+            {2 * (q.X * q.Y - q.W * q.Z), 1 - 2 * (q.X * q.X + q.Z * q.Z), 2 * (q.Y * q.Z + q.W * q.X)},
+            {2 * (q.X * q.Z + q.W * q.Y), 2 * (q.Y * q.Z - q.W * q.X), 1 - 2 * (q.X * q.X + q.Y * q.Y)}};
+}
+static FVector Along(const FVector& p, const FVector& d, double by) { return {p.X + d.X * by, p.Y + d.Y * by, p.Z + d.Z * by}; }
+// Room for a ship there, and for the camera that follows it.
+static bool RoomAt(const FVector& at, const Axes& x) {
+    return FreePath(at, Along(at, x.fwd, 10), 900) && FreePath(at, Along(Along(at, x.fwd, -2500), x.up, 600), 200);
+}
 static void Bring(players::Player* p, const FTransform& host, const char* why) {
-    const FQuat& q = host.Rotation;         // behind the host: where it came from is free space
-    const FVector fwd{1 - 2 * (q.Y * q.Y + q.Z * q.Z), 2 * (q.X * q.Y + q.W * q.Z), 2 * (q.X * q.Z - q.W * q.Y)};
-    const double back = 2500.0 * p->id;
-    const FVector& l = host.Translation;
-    SendToClient(p->pc, Format("BRING|%.1f|%.1f|%.1f|%.5f|%.5f|%.5f|%.5f|0|0|0", l.X - fwd.X * back, l.Y - fwd.Y * back,
-                               l.Z - fwd.Z * back, q.X, q.Y, q.Z, q.W));
+    const Axes x = AxesOf(host.Rotation);
+    const FQuat& q = host.Rotation;
+    // Ahead and to one side first: the camera then sits about where the host's ship is, which is open space for certain.
+    static const struct { double fwd, right, up; } kSpots[] = {{2500, 1500, 0}, {2500, -1500, 0}, {2500, 0, 1500}, {-2500, 0, 0},
+                                                               {0, 2500, 0}, {0, -2500, 0}, {0, 0, 2500}, {0, 0, -2500}};
+    constexpr int kCount = sizeof kSpots / sizeof *kSpots;
+    const auto spot = [&](int i, double reach) {
+        const auto& k = kSpots[i];
+        return Along(Along(Along(host.Translation, x.fwd, k.fwd * reach), x.right, k.right * reach), x.up, k.up * reach);
+    };
+    FVector to = spot((p->id - 1) % 3, 1);
+    bool found = false;
+    for (double reach = 1; !found && reach < 8; reach += 2)
+        for (int n = 0; n < kCount && !found; ++n) {
+            const FVector c = spot((n + p->id - 1) % kCount, reach);       // everyone starts looking somewhere else
+            if (!RoomAt(c, x) || !FreePath(host.Translation, c, 100)) continue;      // and not on the far side of a wall
+            to = c; found = true;
+        }
+    SendToClient(p->pc, Format("BRING|%.1f|%.1f|%.1f|%.5f|%.5f|%.5f|%.5f|0|0|0", to.X, to.Y, to.Z, q.X, q.Y, q.Z, q.W));
+    if (!found) LOGF("[coop] no free spot found for player %d", p->id);
     ++g_brought;
     LOGF("[coop] bringing player %d to the host (%s)", p->id, why);
+}
+// The way a scene has just flown the host's ship, newest last. Whatever it flew through is open space, and that cannot be
+// told otherwise: some of the rock built for a scene has no collision.
+static std::vector<FTransform> g_track;
+static const FTransform* OnTheTrack() {
+    double left = 30000;            // keep out of the picture
+    for (size_t i = g_track.size(); i-- > 1; )
+        if ((left -= Distance(g_track[i].Translation, g_track[i - 1].Translation)) <= 0) return i > 5 ? &g_track[i - 1] : nullptr;
+    return nullptr;
 }
 static void KeepTogetherTick() {
     players::Player* me = players::Local();
@@ -575,21 +633,35 @@ static void KeepTogetherTick() {
     const bool held = (root && UE_FIELD(UObject*, root, es2off::USceneComponent::AttachParent)) ||
                       (me->pc && UE_FIELD(bool, me->pc, es2off::AESPlayerController::bIsMovementBlocked));
     const FTransform at = GetActorTransform(pawn);
-    if (held && pawn == g_leapPawn) return;
-    const bool leapt = pawn == g_leapPawn && Distance(at.Translation, g_leapFrom) > kLeap;
+    const bool leapt = !held && pawn == g_leapPawn && Distance(at.Translation, g_leapFrom) > kLeap;
+    if (!held) g_track.clear();
+    else if (g_track.empty() || Distance(at.Translation, g_track.back().Translation) > 500) {
+        if (!g_track.empty() && Distance(at.Translation, g_track.back().Translation) > 8000) g_track.clear();       // a cut, not a flight
+        g_track.push_back(at);
+        if (g_track.size() > 400) g_track.erase(g_track.begin());
+    }
     for (players::Player* p : players::All()) {
         if (p->local || !p->pc || !p->pawn || p->id <= 0 || p->id >= players::kMaxPlayers) continue;
         Arrival& a = g_arrivals[p->id];
-        if (a.pc != p->pc) a = Arrival{p->pc, nullptr, g_now, false};
+        if (a.pc != p->pc) a = Arrival{p->pc, nullptr, g_now, g_now};
         if (a.pawn != p->pawn) { a.pawn = p->pawn; a.since = g_now; }
         const FVector theirs = GetActorTransform(p->pawn).Translation;
-        if (leapt && Distance(theirs, g_leapFrom) < kTogether) Bring(p, at, "the mission moved it");
-        if (!a.done && !held && p->rxPackets && g_now - a.since > 3) {
-            a.done = true;
-            if (Distance(theirs, at.Translation) > kTogether) Bring(p, at, "joined far away");
+        if (leapt && Distance(theirs, g_leapFrom) < kTogether) { Bring(p, at, "the mission moved it"); a.done = loadout::Applied(p->id); }
+        // The placeholder is about to be replaced by their own ship, which starts over at the entrance: wait for that.
+        if (a.done || !p->rxPackets || g_now - a.since < 3 || (!loadout::Applied(p->id) && g_now - a.joined < 30)) continue;
+        if (held) {
+            // The host is away in a scene that can take a minute, and where everybody enters need not be a place to stay:
+            // in S01L11 the camera is inside a rock there.
+            const FTransform* spot = a.freed ? nullptr : OnTheTrack();
+            if (spot) { a.freed = true; Bring(p, *spot, "along the way of the scene"); }
+            continue;
         }
+        a.done = true;
+        const double gap = Distance(theirs, at.Translation);
+        if (gap > kTogether) Bring(p, at, "joined far away");
+        else if (gap < 1500 || !RoomAt(theirs, AxesOf(GetActorTransform(p->pawn).Rotation))) Bring(p, at, "too close to the host or to something else");
     }
-    g_leapPawn = pawn; g_leapFrom = at.Translation;
+    if (!held || pawn != g_leapPawn) { g_leapPawn = pawn; g_leapFrom = at.Translation; }
 }
 // The game has one name for a player's ship, "Your ship", and put it on everybody's. Use the player's.
 static void ShipNameTick(float dt) {
@@ -652,10 +724,11 @@ static void Tick(float dt) {
         ResetGuidLookup();
         combat::OnWorldChanged();     // pointer-keyed caches (NPC state, HUD/pawn latches) must not survive a map
         loadout::OnWorldChanged();
+        story::OnWorldChanged();
         respawn::Reset();
         // Back at the front end means the session (and the save it was played from) is over; caches
         // keyed on save content must not leak into the next one.
-        { std::string wn = WorldName(w); if (wn == "Map_MainMenu" || wn == "EntryMap") { world_state::ResetSession(); g_notices.clear(); g_noticed.clear(); } }
+        { std::string wn = WorldName(w); if (wn == "Map_MainMenu" || wn == "EntryMap") { world_state::ResetSession(); story::ResetSession(); g_notices.clear(); g_noticed.clear(); } }
         g_helloSent = false; g_welcomed = false; g_helloAccum = 0; g_sawLocalPC = false; g_helloTries = 0;
         g_versionSent = false; g_hostVersion.clear();
         if (r == Role::Host) {
@@ -689,6 +762,7 @@ static void Tick(float dt) {
         combat::Tick(dt, true);
         loadout::HostTick(dt);
         world_state::Tick(dt, true);
+        story::Tick(dt, true);
         loot::HostTick(dt);
         respawn::Tick(dt, true);
     } else if (r == Role::Client) {
@@ -733,6 +807,7 @@ static void Tick(float dt) {
         if (g_speedTickAccum >= 1.0) { g_speedTickAccum = 0; loadout::LocalShipSpeedTick(); }
         loadout::ClientBuildWeaponsTick();
         world_state::Tick(dt, false);
+        story::Tick(dt, false);
         loot::ClientTick();
     }
 }

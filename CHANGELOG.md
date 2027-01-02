@@ -9,6 +9,22 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+### Fixed
+- **A joined player saw every ship, their own included, with the game's stock parts and colours.** All players' ships now
+  look on every machine the way their owner built them.
+- **The ship the story hands over after the first mission went to the host only.** A player who plays that mission along
+  gets it too. Anyone who comes with a career of their own keeps their ships and cargo.
+- **Items a mission gives went to the host only** when the joined player was not close by, such as the first two devices.
+- **Tutorial hints showed on the host's screen only**, both the full pages and the small cards.
+- **A joined player's game could crash when a story film began** while a menu or hint was open on their screen.
+- **A joined player could start kilometres away from the host**, because the move to the host was spent on a stand-in ship.
+- **A joined player could start inside rock**, for example in S01L11. They are placed on a free side of the host, or on the
+  way the host's ship has just flown while a scene plays.
+
+### Added
+- `scripts/new-game-test.py` now goes on into the third mission and also checks ships, devices, hints and distances.
+- Console command `story` (test aid).
+
 ## [0.3.6] - 2027-01-02
 
 ### Fixed

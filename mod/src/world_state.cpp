@@ -24,6 +24,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -222,11 +223,13 @@ static void DrainRecords() {
 }
 
 static void ResetHudMirror();
+static std::vector<std::string> g_doneWithHost;      // client: missions we did not have finished before this session
 void ResetSession() {
     ResetHudMirror();
     g_taskCache.clear(); g_joinQueue.clear(); g_deferred.clear(); g_indicatorsDirty = false;
     g_requested.clear(); g_latestMT.clear(); g_recordParts.clear(); g_recordsDue.clear();
     ResetCutscenes();
+    g_doneWithHost.clear();
 }
 
 // ---------------------------------------------------------------- mission mirroring
@@ -345,12 +348,14 @@ static void H_ChangeTrackedMission(FName missionId, bool track) {
     coop::SendToAllClients(Format("TRK|%s|%d", missionId.ToString().c_str(), (int)track));
 }
 
+bool FinishedWithHost(const std::string& id) { return std::find(g_doneWithHost.begin(), g_doneWithHost.end(), id) != g_doneWithHost.end(); }
 static bool ApplyMissionCompleted(const std::string& body) {
     UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
     if (!pd || body.empty()) return true;
     FName id = FName::Make(body);
     TArray<FName>& done = UE_FIELD(TArray<FName>, pd, es2off::UPlayerData::CompletedMissions);
     for (int i = 0; i < done.Num; ++i) if (done[i] == id) return true;      // already recorded
+    g_doneWithHost.push_back(body);
     g_applying = true;
     done.Add(id);
     g_applying = false;
@@ -527,7 +532,7 @@ static bool ApplyRewards(const std::string& body) {
 // to show: a client had the records but no objective. Everything the objective display gets passes through
 // AESHUD::ShowMissionTaskUpdate, so the host sends that (HUDT|<seq>|<total>|<chunk>, exported text; FText keeps its
 // localisation key) and a client shows it.
-// Not mirrored: tutorial hints, which every mission builds itself with LIB_F_UI.ShowTutorialMessage.
+// Tutorial hints, mission gifts and the story's ship are in story.cpp.
 using Fn_ShowTaskUpdate = void (*)(UObject* hud, const void* data);
 static Fn_ShowTaskUpdate o_ShowTaskUpdate = nullptr;
 static APlayerController* g_hudFor = nullptr;      // host: only collecting what is on the HUD now, for this joiner
@@ -535,6 +540,8 @@ static std::vector<std::string> g_hudDue;              // client
 static std::string g_hudParts;
 static AActor* g_hudPawn = nullptr;
 static double g_hudPawnSince = 0;
+static bool g_hudSettled = false;
+bool HudSettled() { return g_hudSettled; }
 static uint64_t g_hudSent = 0, g_hudShown = 0;
 
 static UObject* Hud() {
@@ -623,7 +630,8 @@ static void DrainHud() {
     APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
     AActor* pawn = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
     if (pawn != g_hudPawn) { g_hudPawn = pawn; g_hudPawnSince = g_wsNow; }
-    if (g_hudDue.empty() || !pawn || g_wsNow - g_hudPawnSince < 3.0) return;
+    g_hudSettled = pawn && g_wsNow - g_hudPawnSince >= 3.0;
+    if (g_hudDue.empty() || !g_hudSettled) return;
     UObject* hud = Hud();
     if (!hud) return;
     std::vector<std::string> due;

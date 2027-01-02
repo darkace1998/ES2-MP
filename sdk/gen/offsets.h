@@ -499,6 +499,7 @@ namespace es2off {
   }
   namespace UPlayerData {
     constexpr uint32_t __size = 8624;
+    constexpr uint32_t CraftingResources = 0x2A0; // UInventory * (size 8) from UPlayerData
     constexpr uint32_t Ships = 0x468; // TArray<FShipData,TSizedDefaultAllocator<32> > (size 16) from UPlayerData
     constexpr uint32_t ShipsSaveState = 0x478; // TArray<FShipDataState,TSizedDefaultAllocator<32> > (size 16) from UPlayerData
     constexpr uint32_t CurrentShip = 0x119C; // int (size 4) from UPlayerData
@@ -657,6 +658,7 @@ namespace es2off {
     constexpr uint32_t __size = 168;
     constexpr uint32_t Node = 0x10; // UFunction * (size 8) from FFrame
     constexpr uint32_t Object = 0x18; // UObject * (size 8) from FFrame
+    constexpr uint32_t Locals = 0x28; // unsigned char* (size 8) from FFrame
   }
   namespace FHUDTaskData {
     constexpr uint32_t __size = 376;

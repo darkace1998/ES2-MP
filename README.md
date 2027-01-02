@@ -8,7 +8,7 @@ delivered as a `dwmapi.dll` proxy compiled from Linux with zig. Focus is **2-pla
 Two players play together end to end: flying, combat, loot, missions, dialog, cutscenes, death and respawn, and
 jumps between locations, over LAN or direct IP. Steam invites stopped working with the game's UE 5.6 update
 (build 25503461), which removed the Steam networking the mod used. The code allows four; three or four at once have not been tried.
-A new game can be played together from the start; the joined player does not see its tutorial hints.
+A new game can be played together from the start.
 See `CHANGELOG.md` for what changed, `docs/NOTES.md` for findings and what is still open, `docs/PLAN.md` for the
 original phases.
 

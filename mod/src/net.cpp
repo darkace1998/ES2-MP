@@ -4,6 +4,7 @@
 #include "log.h"
 #include "hooks.h"
 #include "coop.h"
+#include "authority.h"
 #include "loadout.h"
 #include "travel.h"
 #include "rules.h"
@@ -174,6 +175,7 @@ static bool H_SetGameMode(UWorld* w, const void* url) {
 }
 static int H_Browse(UEngine* e, void* ctx, void* url, FString* err) {
     LOGF("[net] UEngine::Browse url=%s", UrlToString(url).c_str());
+    if (GetNetMode(GetWorld()) == 3) authority::CloseWidgets();
     int r = o_Browse(e, ctx, url, err);
     LOGF("[net] Browse -> %d err=%s", r, err ? err->ToUtf8().c_str() : "");
     return r;

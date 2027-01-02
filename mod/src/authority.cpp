@@ -330,6 +330,20 @@ static void H_DestroyAllWidgets(void* stacks) {
     o_DestroyAllWidgets(stacks);
 }
 
+// And what is still open must not come along: the next map's player controller pushes its own screen in BeginPlay, ES2
+// then asks the one on top for its player, who is gone, and crashes. Seen with a hint card up when a story film began.
+void CloseWidgets() {
+    UGameInstance* gi = GetGameInstance();
+    if (!gi || !o_DestroyAllWidgets) return;
+    char* stacks = reinterpret_cast<char*>(gi) + es2off::UESGameInstance::WidgetStacksInstance;
+    DropDeadWidgets(stacks);
+    int open = 0;
+    for (int i = 0; i < kWidgetStackCount; ++i) open += UE_FIELD(int32_t, stacks, i * 16 + 8);
+    if (!open) return;
+    LOGF("[ui] closing %d open screen(s) before leaving the map", open);
+    o_DestroyAllWidgets(stacks);
+}
+
 void Register() {
     console::Register("spawnlog", "spawnlog [on|off|dump|clear] - census of client-side actor spawns (replicated vs local)", CmdSpawnLog);
     console::Register("guard", "guard [on|off|verbose 0/1|add <Class>|del <Class>] - block client-side gameplay spawns", CmdGuard);

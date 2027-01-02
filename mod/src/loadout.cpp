@@ -328,10 +328,12 @@ static void H_PawnEndPlay(AActor* pawn, int reason) {
     o_PawnEndPlay(pawn, reason);
 }
 
+static void ForgetShown(int playerId);
 void OnPlayerJoined(int playerId, const std::string& identity) {
     g_applied.erase(playerId);
     g_respawn.erase(playerId);
     g_recvBuf.erase(playerId);
+    ForgetShown(playerId);
     // The stash is kept across a rejoin on purpose (docking is a disconnect + reconnect and the ship has
     // not changed), but a slot is also what the NEXT player to join gets: with the previous occupant's
     // blob still in it, they spawned in that player's ship until their own arrived -- or for good, if it
@@ -550,15 +552,17 @@ int BuildWeaponsLocally(AActor* pawn, std::string& log) {
         // The client's secondary component often arrives with sockets but ZERO slots, because the array is
         // sized by the authority-only setup. Grow it here: FWeaponInfo is non-POD (soft class ptr, arrays),
         // so every element must be default-constructed, not memset.
-        if (slots.Num <= 0 && sockets.Num > 0) {
-            int want = sockets.Num < items.Num ? sockets.Num : items.Num;
+        // Another player's ship was first built from ours and may carry more weapons: keep what is there, add the rest.
+        const int want = sockets.Num < items.Num ? sockets.Num : items.Num;
+        if (slots.Num < want) {
+            const int had = slots.Data && slots.Num > 0 ? slots.Num : 0;
             void* mem = Malloc(kWeaponInfoSize * want, 0);
             if (mem) {
                 memset(mem, 0, kWeaponInfoSize * want);
-                for (int i = 0; i < want; ++i)
+                if (had) memcpy(mem, slots.Data, kWeaponInfoSize * had);       // engine containers may be moved as bytes
+                for (int i = had; i < want; ++i)
                     Rva<std::remove_pointer_t<Fn_WeaponInfoCtor>>(es2rva::FWeaponInfo_Ctor)(reinterpret_cast<char*>(mem) + (size_t)i * kWeaponInfoSize);
-                // An empty array can still own a buffer (Num 0, Max > 0). It holds no constructed
-                // elements, so freeing the block is all it needs -- overwriting the pointer leaked it.
+                // The old block's elements live on in the new one (or it was empty): only the block goes.
                 if (slots.Data) Free(slots.Data);
                 slots.Data = reinterpret_cast<char*>(mem);
                 slots.Num = want;
@@ -597,6 +601,14 @@ void ClientLocalShipTick() {
     }
 }
 
+// The hull parts, colours and decals are put together from ShipData by the game mode's side too: on a client every player
+// ship, its own included, showed the Blueprint's stock parts.
+static void BuildLook(AActor* pawn) {
+    // Parts, colours and decals; then fresh materials for the new parts (without that the old ones' stay on and glow).
+    for (const char* name : {"ApplyShipData", "UpdateShip"})
+        if (UFunction* fn = FindFunction((UObject*)pawn, name)) ProcessEvent((UObject*)pawn, fn, nullptr);
+}
+
 // Even with ShipData in place the client's weapon slots stay empty (the vanilla build is authority-gated),
 // so build them explicitly once per pawn.
 static AActor* g_builtFor = nullptr;
@@ -611,6 +623,7 @@ void ClientBuildWeaponsTick() {
     UObject* inv = UE_FIELD(UObject*, reinterpret_cast<char*>(pawn) + es2off::AESPawn::ShipData, es2off::FShipData::Inventory);
     if (!inv || !IsValidObject(inv)) return;          // ship data not materialised yet
     std::string log;
+    BuildLook(pawn);
     int n = BuildWeaponsLocally(pawn, log);
     g_builtFor = pawn;
     LOGF("[loadout] built %d local weapon slot(s) on %s\n%s", n, GetName((UObject*)pawn).c_str(), log.c_str());
@@ -653,11 +666,11 @@ static int g_chunksPerTick = 8;
 static bool g_menuOpen = false, g_visitedStation = false;
 static float g_menuClosedFor = 0;
 static uint64_t g_refitsSent = 0;
-static void RefitTick(float dt) {
-    if (!g_sentThisSession || g_sentShip.empty() || g_awaitAck || !g_sendChunks.empty()) return;
+// True once after a menu or station visit has ended. `supplies`: it was a station, so consumables may have changed too.
+static bool GearMayHaveChanged(float dt, bool& supplies) {
     APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
     UObject* pd = Rva<UObject*()>(es2rva::UGameplayLib_GetPlayerData)();
-    if (!pc || !pd || !UE_FIELD(AActor*, pc, es2off::AController::Pawn)) return;
+    if (!pc || !pd || !UE_FIELD(AActor*, pc, es2off::AController::Pawn)) return false;
     const bool docked = !UE_FIELD(FName, pd, es2off::UPlayerData::CurrentDockingPoint).IsNone() ||
                         UE_FIELD(bool, pd, es2off::UPlayerData::bDockingInProgress);
     const bool menu = (UE_FIELD(uint8_t, pc, es2off::APlayerController::bShowMouseCursor_off) & es2off::APlayerController::bShowMouseCursor_mask) != 0;
@@ -665,13 +678,20 @@ static void RefitTick(float dt) {
     if (docked || menu || UE_FIELD(bool, pc, es2off::AESPlayerController::bIsMovementBlocked)) {
         g_menuOpen = g_menuOpen || docked || menu;
         g_menuClosedFor = 0;
-        return;
+        return false;
     }
-    if (!g_menuOpen) return;
+    if (!g_menuOpen) return false;
     g_menuClosedFor += dt;
-    if (g_menuClosedFor < 1.f) return;
-    const bool supplies = g_visitedStation;
+    if (g_menuClosedFor < 1.f) return false;
+    supplies = g_visitedStation;
     g_menuOpen = g_visitedStation = false;
+    return true;
+}
+void CheckForNewGear() { g_menuOpen = true; g_menuClosedFor = 0; }
+static void RefitTick(float dt) {
+    if (!g_sentThisSession || g_sentShip.empty() || g_awaitAck || !g_sendChunks.empty()) return;
+    bool supplies = false;
+    if (!GearMayHaveChanged(dt, supplies)) return;
     std::string now, err;
     if (!ExportLocalShip(now, err)) { LOGF("[loadout] could not check our ship for changes: %s", err.c_str()); return; }
     if (es2coop::ShipKey(now, supplies) == es2coop::ShipKey(g_sentShip, supplies)) return;
@@ -774,7 +794,9 @@ static void RepairTick() {
     }
 }
 
+static void DressOthersTick(float dt);
 void ClientTick(float dt) {
+    DressOthersTick(dt);
     RefitTick(dt);
     AmmoTick(dt);
     if (g_sendChunks.empty()) {
@@ -804,6 +826,119 @@ void ClientTick(float dt) {
         g_sendNext = 0;
         g_ackWait = 0;
     }
+}
+
+// ---------------------------------------------------------------- other players' ships
+//
+// Nobody's ShipData replicates, and a client filled every player ship it saw with its own: the host looked like a copy
+// of it and fired its guns. The host sends each player the ships of the others, SHIPOF|<PlayerState id>|<seq>|<total>|
+// <chunk>, and again when one changes. The id is the engine's own, so a pawn names its ship by itself.
+struct Outgoing { std::string head; std::vector<std::string> parts; size_t next = 0; };
+static std::map<int, std::vector<Outgoing>> g_showQueue;             // host: by recipient
+static std::map<int, std::map<int, std::string>> g_shown;            // host: recipient -> (PlayerState id -> ship as sent)
+static std::string g_hostShip;
+static AActor* g_hostShipPawn = nullptr;
+static float g_showWait = 0;
+static int StateId(APlayerController* pc) {
+    UObject* ps = pc ? UE_FIELD(UObject*, pc, es2off::AController::PlayerState) : nullptr;
+    return ps ? UE_FIELD(int32_t, ps, es2off::APlayerState::PlayerId) : -1;
+}
+bool Applied(int playerId) { auto it = g_applied.find(playerId); return it != g_applied.end() && it->second; }
+static void ShowShipsTick(float dt) {
+    players::Player* me = players::Local();
+    if (!me || !me->pc || players::Count() < 2) return;
+    bool supplies = false;
+    const bool gear = GearMayHaveChanged(dt, supplies);
+    AActor* pawn = UE_FIELD(AActor*, me->pc, es2off::AController::Pawn);
+    UClass* ship = FindClass("ESPawn");
+    if (pawn && ship && IsA((UObject*)pawn, ship) && (gear || pawn != g_hostShipPawn)) {
+        std::string now, err;
+        if (ExportLocalShip(now, err)) {
+            g_hostShipPawn = pawn;
+            now = es2coop::WithoutExportField(now, "Cargo");
+            if (es2coop::ShipKey(now, false) != es2coop::ShipKey(g_hostShip, false)) g_hostShip = now;
+        }
+    }
+    for (auto& [id, queue] : g_showQueue) {
+        players::Player* to = players::ById(id);
+        if (!to || !to->pc || queue.empty()) continue;
+        Outgoing& o = queue.front();
+        for (int i = 0; i < 4 && o.next < o.parts.size(); ++i, ++o.next)
+            coop::SendToClient(to->pc, o.head + Format("%zu|%zu|", o.next, o.parts.size()) + o.parts[o.next]);
+        if (o.next >= o.parts.size()) queue.erase(queue.begin());
+    }
+    if ((g_showWait -= dt) > 0) return;
+    g_showWait = 0.5f;
+    for (players::Player* to : players::All()) {
+        if (to->local || !to->pc || !Applied(to->id)) continue;      // their own ship first
+        for (players::Player* of : players::All()) {
+            if (of == to || !of->pc) continue;
+            const auto stash = g_stash.find(of->id);
+            if (!of->local && stash == g_stash.end()) continue;
+            const std::string text = of->local ? g_hostShip : es2coop::WithoutExportField(stash->second, "Cargo");
+            const int state = StateId(of->pc);
+            if (text.empty() || state < 0 || g_shown[to->id][state] == text) continue;
+            g_shown[to->id][state] = text;
+            g_showQueue[to->id].push_back(Outgoing{Format("SHIPOF|%d|", state), es2coop::SplitUtf8(text, kChunk)});
+            LOGF("[loadout] showing player %d the ship of player %d (%zu chars)", to->id, of->id, text.size());
+        }
+    }
+}
+static void ForgetShown(int playerId) { g_showQueue.erase(playerId); g_shown.erase(playerId); }
+
+struct OtherShip { std::string coming, text; int version = 0; };
+struct Dressed { UObject* inventory = nullptr; int version = 0; };
+static std::map<int, OtherShip> g_others;                            // client: PlayerState id -> ship
+static std::map<AActor*, Dressed> g_dressed;
+static float g_dressWait = 0;
+static void ReceiveOtherShip(const std::string& body) {
+    int state = -1, seq = 0, total = 0, at = 0;
+    if (sscanf(body.c_str(), "%d|%d|%d|%n", &state, &seq, &total, &at) != 3 || at <= 0 || state < 0) return;
+    OtherShip& o = g_others[state];
+    if (seq == 0) o.coming.clear();
+    if (o.coming.size() > kMaxShipText) return;
+    o.coming += body.substr(at);
+    if (seq + 1 != total) return;
+    o.text.swap(o.coming); o.coming.clear();
+    ++o.version;
+}
+static bool DressAs(AActor* pawn, const std::string& text) {
+    std::vector<uint8_t> state;
+    std::string err, log;
+    if (!ImportState(text, state, err)) { LOGF("[loadout] another player's ship is unreadable (%s)", err.c_str()); return false; }
+    std::vector<uint8_t> ship(kShipDataSize + 32, 0);
+    g_inMaterialise = true;
+    Rva<std::remove_pointer_t<Fn_CreateShipDataFromState>>(es2rva::UInventory_CreateShipDataFromState)(ship.data(), state.data());
+    g_inMaterialise = false;
+    Rva<std::remove_pointer_t<Fn_ShipDataAssign>>(es2rva::FShipData_Assign)(reinterpret_cast<char*>(pawn) + es2off::AESPawn::ShipData, ship.data());
+    DestroyStructAt(Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FShipData_StaticStruct)(), ship.data());
+    DestroyStructAt(ShipDataStateStruct(), state.data());
+    BuildLook(pawn);
+    const int guns = BuildWeaponsLocally(pawn, log);
+    LOGF("[loadout] %s now looks like its player's ship (%d weapon(s))", GetName((UObject*)pawn).c_str(), guns);
+    return true;
+}
+static void DressOthersTick(float dt) {
+    if ((g_dressWait -= dt) > 0) return;
+    g_dressWait = 0.5f;
+    if (g_others.empty()) return;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    AActor* mine = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
+    UClass* ship = FindClass("ESPawn");
+    if (!mine || !ship) return;
+    std::map<AActor*, Dressed> now;
+    for (AActor* a : GetAllActorsOfClass(GetWorld(), ship)) {
+        UObject* ps = a && a != mine && LooksLikeOurShip(a) ? UE_FIELD(UObject*, a, es2off::APawn::PlayerState) : nullptr;
+        auto o = ps ? g_others.find(UE_FIELD(int32_t, ps, es2off::APlayerState::PlayerId)) : g_others.end();
+        if (o == g_others.end() || !o->second.version) continue;
+        UObject*& inv = UE_FIELD(UObject*, reinterpret_cast<char*>(a) + es2off::AESPawn::ShipData, es2off::FShipData::Inventory);
+        const auto was = g_dressed.find(a);
+        if (was != g_dressed.end() && was->second.version == o->second.version && was->second.inventory == inv) { now[a] = was->second; continue; }
+        DressAs(a, o->second.text);             // unreadable stays unreadable: not again until the next version
+        now[a] = Dressed{inv, o->second.version};
+        LocalShipSpeedTick();                   // building a player ship resets three of OUR speeds
+    }
+    g_dressed.swap(now);
 }
 
 bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
@@ -850,6 +985,7 @@ bool OnServerOp(APlayerController* from, const std::string& op, const std::strin
 }
 
 bool OnClientOp(const std::string& op, const std::string& body) {
+    if (op == "SHIPOF") { ReceiveOtherShip(body); return true; }
     if (op != "SDOK") return false;
     g_awaitAck = false;
     g_resends = 0;
@@ -1037,6 +1173,7 @@ void HostTick(float dt) {
     g_hostNow += dt;
     if (g_hostNow >= g_speedCheckAt) { g_speedCheckAt = g_hostNow + 1.0; LocalShipSpeedTick(); }
     RepairTick();
+    ShowShipsTick(dt);
     if (g_respawn.empty()) return;
     for (auto it = g_respawn.begin(); it != g_respawn.end(); ) {
         if (!it->second.armed || g_hostNow < it->second.at) { ++it; continue; }
@@ -1447,6 +1584,7 @@ void ResetSession() {
 // the new pawn the old address, and the HUD (which lives under the GameInstance and survives the
 // travel) would then never be rebound, nor the weapons rebuilt.
 void OnWorldChanged() {
+    g_showQueue.clear(); g_shown.clear(); g_hostShipPawn = nullptr; g_others.clear(); g_dressed.clear();   // new PlayerStates
     g_builtFor = nullptr;
     g_lastHudPawn = nullptr;
     g_reticleNext = 0;

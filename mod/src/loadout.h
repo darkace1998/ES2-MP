@@ -32,4 +32,6 @@ void ClientLocalShipTick();
 void ClientBuildWeaponsTick();
 bool ApplyOwnShipLocally(ue::AActor* pawn, std::string& err);
 int BuildWeaponsLocally(ue::AActor* pawn, std::string& log);
+bool Applied(int playerId);             // host: this player flies their own ship, not the placeholder
+void CheckForNewGear();                 // client: something changed our ship outside the menus; tell the host
 }
