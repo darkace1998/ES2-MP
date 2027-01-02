@@ -9,6 +9,14 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+### Fixed
+- **A joined player could shoot while docked inside a station.** A trigger still held when docking is released too.
+- **Missiles a joined player picked up or crafted in flight did nothing.** The host still counted the launcher as
+  empty, so the player saw missiles leave that could not hit anything. The host now takes over the player's count.
+
+### Added
+- Console command `ships sell` (test aid), and `station-test.py` also checks missile counts.
+
 ## [0.3.4] - 2027-01-02
 
 ### Fixed

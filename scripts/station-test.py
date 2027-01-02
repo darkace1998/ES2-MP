@@ -26,6 +26,18 @@ def ratio(on, layer):
     return comp, float(re.search(r'HitpointRatio\s+\w+\s+= ([\d.e-]+)', k.con[on](f'props 0x{comp} HitpointRatio')).group(1))
 
 
+def launchers(on):
+    """[(item address, ammo)] of the client's secondary weapons, as machine `on` has them."""
+    con = k.con[on]
+    inv = re.search(r'Inventory=Inventory \S+ ([0-9A-F]{16})', con(f'props 0x{pawn(on)} ShipData')).group(1)
+    found = re.findall(r'Item \S+ ([0-9A-F]{16})', con(f'props 0x{inv} SecondaryWeapons'))
+    return [(a, int(re.search(r'\sAmmo\s+\w+\s+= (-?\d+)', con(f'props 0x{a} Ammo')).group(1))) for a in found]
+
+
+def set_ammo(on, n):
+    for a, _ in launchers(on): k.con[on](f'set 0x{a} Ammo {n}')
+
+
 def visit(action=None):
     k.dock(1)
     if not wait(lambda: k.docked(1), 40): return False
@@ -54,6 +66,7 @@ def host_launches(who):
     k.undock(0)
     check(wait(lambda: not k.docked(0, 1), 30), f'{who}: the host launches')
     time.sleep(7)
+    check(not k.menu_shown(0), f'{who}: the station menu is gone')
     blocked = k.prop(H, k.controller(0, 0), 'bIsMovementBlocked')
     check(blocked == 'false' and k.guns(0), f'{who}: the host flies and shoots (blocked: {blocked})')
 
@@ -62,7 +75,10 @@ def main():
     if not k.connected() or not k.addr(C, 'DockableStation'): print('no session, or no station here'); return 2
     H('god 0 1'); C('god 0')
     before = k.me(1, 0)[0]
-    check(visit(), 'just looking: docks and launches')
+    fired = []
+    check(visit(lambda: fired.append(k.guns(1))), 'just looking: docks and launches')
+    check(fired == [False], 'just looking: no shooting inside the station')
+    check(not k.menu_shown(1), 'just looking: the menu is gone after launching')
     check(k.me(1, 0)[0] == before, 'just looking: the host keeps the same ship')
 
     old = guns(0); at = k.me(1, 1)[1]
@@ -80,6 +96,11 @@ def main():
     got = [round(ratio(m, l)[1], 2) for m in (0, 1) for l in ('Health', 'Armor')]
     check(min(got) > 0.95, f'repair: it lasts on both machines {got}')
     flying('repair')
+
+    for n, when in ((1, 'nearly empty'), (4, 'refilled in flight')):
+        set_ammo(1, n)
+        check(wait(lambda: [x[1] for x in launchers(0)] == [x[1] for x in launchers(1)] != [], 12),
+              f'missiles {when}: the host has the same count {[x[1] for x in launchers(0)]}')
 
     k.dock(0); wait(lambda: k.docked(0), 40); time.sleep(3)
     C('disconnect'); time.sleep(8); C('connect 127.0.0.1:7777'); time.sleep(4)

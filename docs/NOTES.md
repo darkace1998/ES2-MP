@@ -1313,6 +1313,17 @@ Everything a menu does changes only the client's own `UPlayerData`. Three things
 - **Ship change.** `ReloadLocationAfterShipChange` opens the SAME map standalone, which looked like leaving for a
   station interior. Landing alone on the session's own map now arms the reconnect.
 
+- **Ammunition.** Each machine counts a shot down by itself, so only refills in flight diverged: the host's copy stayed at
+  0 and fired nothing while the client saw its own missile leave. `AmmoTick` sends the secondaries' `Ammo` once steady
+  for 0.5 s, and every 10 s; it is not part of `ShipKey`, or every visit after a fight would swap the ship.
+
+- **The trigger.** ES2 checks `bIsMovementBlocked` inside `InputStartFire*`, and the host's copy of a client's controller
+  is never blocked, so the client has to check before it sends the press (`TriggerBlocked`).
+- **Launching from a test:** call `CloseMenu` on the station's `MenuWidget`, which is what the Launch button does. The
+  station's own `Undock` launches too, but leaves the menu on screen.
+- Open: the credits mission `S001` pays on docking (3,500) reach the host only; its XP does arrive. They do not come
+  through `AddNonItemRewards` (logged with credits=0).
+
 **Spawning any ship docks the host again.** `SpawnDefaultPawnAtTransform_Implementation` ends with
 `ADockableStation::DockPlayer` when `UPlayerData` says docked; 0.5 s later `ImmediateDock` takes the lock on the host's
 controls a second time. Skipped while a remote player's ship spawns (`H_DockPlayer`).

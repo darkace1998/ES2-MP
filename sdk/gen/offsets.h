@@ -438,6 +438,7 @@ namespace es2off {
   namespace AESPlayerController {
     constexpr uint32_t __size = 2960;
     constexpr uint32_t bIsMovementBlocked = 0x7F7; // bool (size 1) from AESPlayerController
+    constexpr uint32_t bSelectingDevicesOrConsumables = 0xA93; // bool (size 1) from AESPlayerController
   }
   namespace AESGameModeBase {
     constexpr uint32_t __size = 1568;
@@ -559,6 +560,7 @@ namespace es2off {
     constexpr uint32_t ItemLevel = 0x58; // int (size 4) from UItem
     constexpr uint32_t Rarity = 0x60; // TEnumAsByte<enum EItemRarity::Type> (size 1) from UItem
     constexpr uint32_t Amount = 0x19C; // int (size 4) from UItem
+    constexpr uint32_t Ammo = 0x1A0; // int (size 4) from UItem
   }
   namespace APickupBase {
     constexpr uint32_t __size = 1104;

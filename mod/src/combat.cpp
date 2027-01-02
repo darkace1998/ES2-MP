@@ -152,8 +152,15 @@ static void SendFire(int which, bool down) {
 
 static bool IsClient() { return coop::CurrentRole() == coop::Role::Client; }
 
+// ES2 ignores the trigger while the controls are blocked -- docked, above all. Those checks sit in the originals and
+// the host's copy of this controller is never blocked, so a press sent on regardless fired inside the station.
+static bool TriggerBlocked(APlayerController* pc) {
+    return UE_FIELD(bool, pc, es2off::AESPlayerController::bIsMovementBlocked) ||
+           UE_FIELD(bool, pc, es2off::AESPlayerController::bSelectingDevicesOrConsumables);
+}
+
 static void H_StartFirePrimary(APlayerController* pc) {
-    if (IsClient() && pc == LocalPC()) { SendFire(0, true); if (!g_localFire) return; }
+    if (IsClient() && pc == LocalPC() && !TriggerBlocked(pc)) { SendFire(0, true); if (!g_localFire) return; }
     o_StartFirePrimary(pc);
 }
 static void H_StopFirePrimary(APlayerController* pc) {
@@ -161,12 +168,21 @@ static void H_StopFirePrimary(APlayerController* pc) {
     o_StopFirePrimary(pc);
 }
 static void H_StartFireSecondary(APlayerController* pc) {
-    if (IsClient() && pc == LocalPC()) { SendFire(1, true); if (!g_localFire) return; }
+    if (IsClient() && pc == LocalPC() && !TriggerBlocked(pc)) { SendFire(1, true); if (!g_localFire) return; }
     o_StartFireSecondary(pc);
 }
 static void H_StopFireSecondary(APlayerController* pc) {
     if (IsClient() && pc == LocalPC()) { SendFire(1, false); if (!g_localFire) return; }
     o_StopFireSecondary(pc);
+}
+
+// A trigger still held when the controls get blocked: nothing else would tell the host to stop.
+static void ReleaseBlockedTriggers(float) {
+    if (!g_firingNow || !IsClient()) return;
+    APlayerController* pc = LocalPC();
+    if (!pc || !UE_FIELD(bool, pc, es2off::AESPlayerController::bIsMovementBlocked)) return;
+    if (g_triggerDown[0]) H_StopFirePrimary(pc);
+    if (g_triggerDown[1]) H_StopFireSecondary(pc);
 }
 
 // ---------------------------------------------------------------- NPC fire mirroring
@@ -2217,6 +2233,7 @@ void Register() {
     console::Register("guid", "guid <n> - resolve a NetGUID to an actor on this machine", CmdGuid);
     console::RegisterTick("jitter", JitterTick);
     console::RegisterTick("npcfollow", NpcFollowTick);
+    console::RegisterTick("blockedtrigger", ReleaseBlockedTriggers);
     console::RegisterTick("deathfx", ClientDeathFxTick);
     console::RegisterTick("dmgnum", ClientDamageNumbersTick);
     console::RegisterTick("dmgnumhost", HostDamageNumbersTick);

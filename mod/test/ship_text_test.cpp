@@ -14,10 +14,10 @@ int main() {
     Eq(WithoutExportField("(N=\"a\\\",Cargo=5\",Cargo=5)", "Cargo"), "(N=\"a\\\",Cargo=5\")", "escaped quote");
     Eq(WithoutExportField("(S=((Ammo=3,I=1),(I=2,Ammo=4)))", "Ammo"), "(S=((I=1),(I=2)))", "every level");
     const std::string a = "(Inventory=(W=((ItemTemplateID=\"coil\",Ammo=5,WasModified=True)),Cargo=((I=1))),Health=0.4)";
-    const std::string used = "(Inventory=(W=((ItemTemplateID=\"coil\",Ammo=2)),Cargo=()),Health=0.9)";
+    const std::string used = "(Inventory=(W=((ItemTemplateID=\"coil\",Ammo=2,Condition=0.5)),Cargo=()),Health=0.9)";
     const std::string other = "(Inventory=(W=((ItemTemplateID=\"thermo\",Ammo=5)),Cargo=((I=1))),Health=0.4)";
-    Eq(ShipKey(a, false), ShipKey(used, false), "ammo, cargo and hull do not make another ship");
-    ++g_run; if (ShipKey(a, true) == ShipKey(used, true)) { ++g_fail; puts("FAIL a restock must count after a station visit"); }
+    Eq(ShipKey(a, false), ShipKey(used, false), "ammo, wear, cargo and hull do not make another ship");
+    ++g_run; if (ShipKey(a, true) == ShipKey(used, true)) { ++g_fail; puts("FAIL repaired equipment must count after a station visit"); }
     ++g_run; if (ShipKey(a, false) == ShipKey(other, false)) { ++g_fail; puts("FAIL another weapon is another ship"); }
     printf("ship_text: %d checks, %d failed\n", g_run, g_fail);
     return g_fail ? 1 : 0;

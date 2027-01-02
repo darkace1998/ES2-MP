@@ -705,6 +705,51 @@ static bool H_RepairCompletely(const UObject* wco, int hullCredits, int armorCre
 }
 // Host: repairs to carry out. Setting hitpoints runs Blueprint, so it waits for the tick.
 static std::map<int, Condition> g_repairs;
+
+// Ammunition. Both machines count down for every shot, but a refill in flight (a pickup, crafting) reaches the client's
+// ship only: the host's launcher stayed empty, so the client saw missiles leave that never existed. The client reports
+// its secondaries' ammo once it has held still for a moment -- mid-salvo the host has shots of its own to catch up on --
+// and again now and then, which covers a ship the host replaced.
+static UObject* SecondaryAt(AActor* pawn, int i) {
+    struct RawArray { UObject** Data; int32_t Num; int32_t Max; };
+    UObject* inv = pawn ? UE_FIELD(UObject*, reinterpret_cast<char*>(pawn) + es2off::AESPawn::ShipData, es2off::FShipData::Inventory) : nullptr;
+    if (!inv) return nullptr;
+    RawArray& w = UE_FIELD(RawArray, inv, es2off::UInventory::SecondaryWeapons);
+    return i < w.Num ? w.Data[i] : nullptr;
+}
+static constexpr int kMaxSecondaries = 8;
+static std::string g_ammoSeen, g_ammoSent;
+static float g_ammoStillFor = 0, g_ammoSentAgo = 0;
+static void AmmoTick(float dt) {
+    if (!g_sentThisSession || g_awaitAck) return;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    AActor* pawn = pc ? UE_FIELD(AActor*, pc, es2off::AController::Pawn) : nullptr;
+    std::string now;
+    bool any = false;
+    for (int i = 0; i < kMaxSecondaries; ++i) {
+        UObject* item = SecondaryAt(pawn, i);
+        any = any || item;
+        now += Format("%d|", item ? UE_FIELD(int32_t, item, es2off::UItem::Ammo) : -1);
+    }
+    if (!any) return;
+    g_ammoSentAgo += dt;
+    if (now != g_ammoSeen) { g_ammoSeen = now; g_ammoStillFor = 0; return; }
+    g_ammoStillFor += dt;
+    if (g_ammoStillFor < 0.5f || (now == g_ammoSent && g_ammoSentAgo < 10.f)) return;
+    g_ammoSent = now; g_ammoSentAgo = 0;
+    coop::SendToServer("AMMO|" + now);
+}
+static void SetAmmo(AActor* pawn, const std::string& counts) {
+    size_t at = 0;
+    for (int i = 0; i < kMaxSecondaries && at < counts.size(); ++i) {
+        const int n = atoi(counts.c_str() + at);
+        UObject* item = SecondaryAt(pawn, i);
+        if (item && n >= 0 && n <= 9999) UE_FIELD(int32_t, item, es2off::UItem::Ammo) = n;
+        at = counts.find('|', at);
+        if (at == std::string::npos) break;
+        ++at;
+    }
+}
 static void SetRatio(AActor* pawn, const char* cls, float ratio) {
     UObject* comp = ComponentOfClass(pawn, cls);
     UFunction* fn = comp ? FindFunction(comp, "SetCurrentHitpointsWithRatio") : nullptr;
@@ -729,6 +774,7 @@ static void RepairTick() {
 
 void ClientTick(float dt) {
     RefitTick(dt);
+    AmmoTick(dt);
     if (g_sendChunks.empty()) {
         if (!g_awaitAck) return;
         g_ackWait += dt < 0.25f ? dt : 0.25f;      // one long loading frame is not ten seconds of silence
@@ -759,6 +805,10 @@ void ClientTick(float dt) {
 }
 
 bool OnServerOp(APlayerController* from, const std::string& op, const std::string& body) {
+    if (op == "AMMO") {
+        if (players::ByController(from)) SetAmmo(UE_FIELD(AActor*, from, es2off::AController::Pawn), body);
+        return true;
+    }
     if (op == "FIX") {
         float hull = -1.f, armor = -1.f;
         players::Player* pl = players::ByController(from);
@@ -1150,8 +1200,33 @@ static void BuyShip(int n, int mode, std::string& out) {
     if (ships.Data) Free(ships.Data);
 }
 
+// Test aid: what the "sell ship" button does, for one of our own ships.
+static void SellShip(int n, std::string& out) {
+    UObject* lib = GetDefaultObject(FindClass("InventoryLib"));
+    UFunction* sell = lib ? FindFunction(lib, "SellShip") : nullptr;
+    UObject* sdStruct = Rva<std::remove_pointer_t<Fn_StaticStruct>>(es2rva::FShipData_StaticStruct)();
+    UObject* pd = Rva<std::remove_pointer_t<Fn_GetPlayerData>>(es2rva::UGameplayLib_GetPlayerData)();
+    if (!sell || !sdStruct || !pd) { out += "functions not found\n"; return; }
+    int cur = -1;
+    bool owned = false;
+    for (auto& s : ListOwnedShips(&cur)) owned = owned || (s.index == n && !s.templateId.empty() && s.templateId != "(none)");
+    if (!owned || n == cur) { out += "not a ship we can sell\n"; return; }
+    struct RawArray { char* Data; int32_t Num; int32_t Max; };
+    RawArray& ships = UE_FIELD(RawArray, pd, es2off::UPlayerData::Ships);
+    // SellShip(UObject* world, FShipData& @0x8, FName StationID @0x3D8) -> uint8 @0x3E0
+    alignas(16) uint8_t parms[1008] = {};
+    *reinterpret_cast<UObject**>(parms) = (UObject*)GetWorld();
+    InitStruct(sdStruct, parms + 8);
+    Rva<std::remove_pointer_t<Fn_ShipDataAssign>>(es2rva::FShipData_Assign)(parms + 8, ships.Data + (size_t)n * kShipDataSize);
+    *reinterpret_cast<FName*>(parms + 0x3D8) = UE_FIELD(FName, pd, es2off::UPlayerData::CurrentDockingPoint);
+    ProcessEvent(lib, sell, parms);
+    out += Format("SellShip(%d) -> %d\n", n, (int)parms[0x3E0]);
+    DestroyStructAt(sdStruct, parms + 8);
+}
+
 static void CmdShips(const console::Args& a, std::string& out) {
     if (a.size() > 1 && a[1] == "buy") BuyShip(a.size() > 2 ? atoi(a[2].c_str()) : -1, a.size() > 3 ? atoi(a[3].c_str()) : 0, out);
+    else if (a.size() > 2 && a[1] == "sell") SellShip(atoi(a[2].c_str()), out);
     else if (a.size() > 1) {
         int idx = atoi(a[1].c_str());
         out += SetCurrentShipIndex(idx) ? Format("current ship set to %d\n", idx) : "invalid ship index\n";
@@ -1332,7 +1407,7 @@ static void CmdShipData(const console::Args& a, std::string& out) {
 void Register() {
     console::Register("reticle", "reticle - why the client's reticle is or is not updating", CmdReticle);
     console::Register("shipdata", "shipdata [info|export|send|stash|apply <id>|weapons|devices|local|repair [id|all]|repairjoin 0/1|rate N|on|off] - per-player ship loadout", CmdShipData);
-    console::Register("ships", "ships [index|buy [n] [mode]] - list the ships this player owns / pick the one to fly", CmdShips);
+    console::Register("ships", "ships [index|buy [n] [mode]|sell n] - list the ships this player owns / pick the one to fly", CmdShips);
 }
 
 void OnInit() {
@@ -1363,6 +1438,7 @@ void ResetSession() {
     g_sentThisSession = false; g_sendChunks.clear(); g_sendNext = 0;
     g_awaitAck = false; g_ackWait = 0; g_resends = 0;
     g_sentShip.clear(); g_menuOpen = g_visitedStation = false; g_menuClosedFor = 0; g_repairs.clear();
+    g_ammoSeen.clear(); g_ammoSent.clear(); g_ammoStillFor = g_ammoSentAgo = 0;
     g_stash.clear(); g_stashOwner.clear(); g_recvBuf.clear(); g_respawn.clear(); g_applied.clear(); g_condition.clear();
 }
 // The "done for this pawn" latches compare raw pointers. After a map change the allocator can hand

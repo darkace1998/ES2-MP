@@ -41,15 +41,15 @@ inline std::string WithoutExportField(const std::string& text, const std::string
     return out;
 }
 
-// What makes two exports of a ship the same ship for the host. `supplies` also compares ammunition, consumables and
-// wear: those matter after a station visit (restocked), but not every time a menu closes.
+// What makes two exports of a ship the same ship for the host. `supplies` also compares consumables and wear: those
+// matter after a station visit (restocked), but not every time a menu closes. Ammunition has its own message (AMMO).
 inline std::string ShipKey(const std::string& text, bool supplies) {
     std::string key = text;
-    for (const char* f : {"Cargo", "Health", "ArmorRatio", "UltimateRatio", "SelectedSecondaryIndex", "SelectedConsumableIndex",
+    for (const char* f : {"Cargo", "Ammo", "Health", "ArmorRatio", "UltimateRatio", "SelectedSecondaryIndex", "SelectedConsumableIndex",
                           "TimestampInventoryAdd", "TimestampOverheated", "WasModified", "GenericSaveData"})
         key = WithoutExportField(key, f);
     if (!supplies)
-        for (const char* f : {"Ammo", "Amount", "Consumables", "Condition"}) key = WithoutExportField(key, f);
+        for (const char* f : {"Amount", "Consumables", "Condition"}) key = WithoutExportField(key, f);
     return key;
 }
 }

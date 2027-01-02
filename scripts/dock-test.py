@@ -123,14 +123,27 @@ def dock(pid):
     con[pid](f'call 0x{station(pid)} PlayerConfirmDocking null null')
 
 
+def menu(pid):
+    """The station's menu on player pid's machine."""
+    m = re.search(r'\sMenuWidget\s+ObjectProperty\s+= \S+ \S+ ([0-9A-F]{16})', con[pid](f'props 0x{station(pid)} MenuWidget'))
+    return m and m.group(1)
+
+
+def menu_shown(pid):
+    m = menu(pid)
+    return bool(m) and 'return true' in con[pid](f'call 0x{m} IsVisible')
+
+
 def undock(pid):
-    con[pid](f'call 0x{station(pid)} Undock')
+    """What the menu's Launch button does. The station's own `Undock` launches too but leaves the menu on screen."""
+    con[pid](f'call 0x{menu(pid)} CloseMenu')
 
 
 def after(pid, who):
     check(wait(lambda: not docked(pid, 1), 30), f'{who}: undocks')
     time.sleep(3)
     blocked = [prop(con[m], controller(pid, m), 'bIsMovementBlocked') for m in {pid, 0}]
+    check(not menu_shown(pid), f'{who}: the station menu is gone')
     check(all(b == 'false' for b in blocked), f'{who}: has the controls back (blocked: {blocked})')
     check(guns(pid), f'{who}: guns fire on the host')
     check(connected(), f'{who}: still in the session')
@@ -138,12 +151,12 @@ def after(pid, who):
     check(g < 2000, f'{who}: both machines agree where the ship is again (gap {g:.0f})')
 
 
-def tour(limit):
+def tour(limit, first=0):
     """One visit per station here: the client to each, the host to the first."""
     global STATION
     ids = stations(1)
     check(set(ids) == set(stations(0)), f'both machines have the same stations: {sorted(ids)}')
-    for n, STATION in enumerate(sorted(ids)[:limit]):
+    for n, STATION in enumerate(sorted(ids)[first:first + limit]):
         for pid, who in ((1, 'client'), (0, 'host')) if n == 0 else ((1, 'client'),):
             who = f'{STATION}, {who}'
             dock(pid)
