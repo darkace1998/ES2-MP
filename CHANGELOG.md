@@ -9,6 +9,8 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.6] - 2027-01-02
+
 ### Fixed
 - **A joined player's game crashed at the first story film.** The mod took the film's map for a location and called the
   player in. Everyone now watches the film on their own machine and the joined player rejoins by themselves afterwards,
