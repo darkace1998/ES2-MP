@@ -281,6 +281,7 @@ namespace es2off {
     constexpr uint32_t PlayerInput = 0x4A0; // TObjectPtr<UPlayerInput> (size 8) from APlayerController
     constexpr uint32_t CheatManager = 0x490; // TObjectPtr<UCheatManager> (size 8) from APlayerController
     constexpr uint32_t CheatClass = 0x498; // TSubclassOf<UCheatManager> (size 8) from APlayerController
+    constexpr uint32_t HiddenActors = 0x430; // TArray<TObjectPtr<AActor>,TSizedDefaultAllocator<32> > (size 16) from APlayerController
     constexpr uint32_t bShowMouseCursor_off = 0x5CC; constexpr uint32_t bShowMouseCursor_mask = 0x1; // unsigned : 1 @bit0 from APlayerController
   }
   namespace APlayerState {
@@ -640,6 +641,17 @@ namespace es2off {
     constexpr uint32_t Devices = 0xB8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
     constexpr uint32_t Consumables = 0xC8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
     constexpr uint32_t Cargo = 0xD8; // TArray<UItem *,TSizedDefaultAllocator<32> > (size 16) from UInventory
+  }
+  namespace FMissionRewards {
+    constexpr uint32_t __size = 32;
+    constexpr uint32_t XP = 0x0; // int (size 4) from FMissionRewards
+    constexpr uint32_t Credits = 0x4; // int (size 4) from FMissionRewards
+    constexpr uint32_t Items = 0x10; // TArray<FItemContainerContent,TSizedDefaultAllocator<32> > (size 16) from FMissionRewards
+  }
+  namespace FFrame {
+    constexpr uint32_t __size = 168;
+    constexpr uint32_t Node = 0x10; // UFunction * (size 8) from FFrame
+    constexpr uint32_t Object = 0x18; // UObject * (size 8) from FFrame
   }
   namespace FDockableStationTemplate {
     constexpr uint32_t __size = 192;

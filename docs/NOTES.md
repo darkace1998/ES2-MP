@@ -40,7 +40,7 @@ Check it:  `python3 scripts/verify.py --travel`   → **21/21 checks pass** (19 
   `AESGameModeBase::EndPlay`, which a client does not have; `DestroyAllWidgets` then calls through a dead weak pointer.
   `authority.cpp` drops dead entries first. This is also the "test-method trap" crash described under LAN/Steam below.
 - **Ordinary stations dock in place.** `ADockableStation::PlayerConfirmDocking` plays a landing and opens the menu in
-  the same map, so nobody leaves the session; undock with the Blueprint's `Undock` (`TriggerUndockAnimation` alone
+  the same map, so nobody leaves the session; launch with `CloseMenu` on its `MenuWidget` (`TriggerUndockAnimation` alone
   leaves `bIsMovementBlocked` set). The `Cinematics` map described as docking further down is `OpenCinematicMap`.
 - **An attached actor's `ReplicatedMovement` is stale.** UE replicates `AttachmentReplication` instead, so
   `NpcFollowTick` must leave attached ships alone (it dragged the docked host ship back out).
@@ -1321,8 +1321,14 @@ Everything a menu does changes only the client's own `UPlayerData`. Three things
   is never blocked, so the client has to check before it sends the press (`TriggerBlocked`).
 - **Launching from a test:** call `CloseMenu` on the station's `MenuWidget`, which is what the Launch button does. The
   station's own `Undock` launches too, but leaves the menu on screen.
-- Open: the credits mission `S001` pays on docking (3,500) reach the host only; its XP does arrive. They do not come
-  through `AddNonItemRewards` (logged with credits=0).
+- **Everyone docks at the same spot.** The ships do not push each other, but they are drawn inside each other. `HangarTick`
+  puts the other ship on the local `APlayerController::HiddenActors`; `bHidden` would replicate and hide it from its owner.
+- **Missions can pay without `AddNonItemRewards`**: `S001` calls `ChangeCredits` from its own Blueprint when the trader has
+  finished talking. `UGameplayLib::execChangeCredits` catches that (`FFrame::Object` is the script that pays).
+- **A client's copies of mission actors pay as well** once their dialogs run to the end, so both routes pay nothing there
+  and the host's `MR` message is the only payment.
+- **Dialogs in menus run on `UESGameInstance::MenuTimerManager`**, which nothing makes tick on a client (no game mode).
+  The mod calls `RegisterMenuTimerManagerTickFunction` once per world.
 
 **Spawning any ship docks the host again.** `SpawnDefaultPawnAtTransform_Implementation` ends with
 `ADockableStation::DockPlayer` when `UPlayerData` says docked; 0.5 s later `ImmediateDock` takes the lock on the host's

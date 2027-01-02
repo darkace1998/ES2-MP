@@ -592,7 +592,14 @@ static void Tick(float dt) {
             // measured ~7 s, and it matters whether that is us waiting for a local PlayerController to
             // exist or our message sitting in the channel. Log both edges once per join.
             const bool havePC = GetFirstLocalPlayerController(GetWorld()) != nullptr;
-            if (havePC && !g_sawLocalPC) { g_sawLocalPC = true; LOGF("[coop] local PlayerController is up -- saying hello"); }
+            if (havePC && !g_sawLocalPC) {
+                g_sawLocalPC = true;
+                LOGF("[coop] local PlayerController is up -- saying hello");
+                // The timers behind menus live in a manager of their own, which ES2 makes tick from the game mode's side.
+                // A client has no game mode: station dialogs stayed on their first line. Per world; registering twice is a no-op.
+                if (UGameInstance* gi = GetGameInstance())
+                    Rva<void(UGameInstance*)>(es2rva::UESGameInstance_RegisterMenuTimerManagerTickFunction)(gi);
+            }
             if (havePC) {
                 g_helloAccum += dt;
                 if (!g_helloSent || g_helloAccum > 0.75) {

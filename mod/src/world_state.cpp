@@ -426,7 +426,17 @@ static bool ApplyXP(const std::string& body) {
 // separate saves consistent. The host's own grant is the real call; the client replays the three
 // primitives rather than AddNonItemRewards itself, so it never depends on having the mission's task
 // record (the real function looks one up for its decal unlocks).
+//
+// A client has copies of the mission actors, and once its dialogs run they get as far as paying too. The host's message
+// is what pays a client, exactly once; its own copy pays nothing but keeps the rest (decal unlocks).
 static void H_AddNonItemRewards(const void* rewards, const void* missionType, const void* factionGroup, const void* name) {
+    if (g_syncRewards && rewards && coop::CurrentRole() == coop::Role::Client) {
+        alignas(16) uint8_t unpaid[es2off::FMissionRewards::__size];      // read-only to the callee: a shallow copy will do
+        memcpy(unpaid, rewards, sizeof unpaid);
+        *(int*)(unpaid + 0x00) = *(int*)(unpaid + 0x04) = *(int*)(unpaid + 0x0C) = 0;
+        o_AddNonItemRewards(unpaid, missionType, factionGroup, name);
+        return;
+    }
     // The host's own payout. If a client's killing blow completed the task, this runs INSIDE that
     // player's kill scope, where attribution redirects every AddXP to the killer -- who is about to get
     // the same XP again from the MR broadcast below, while the host got none. Mark it as ours.
@@ -444,6 +454,36 @@ static void H_AddNonItemRewards(const void* rewards, const void* missionType, co
     ++g_rewardSent;
     LOGF("[world] mission rewards -> clients: xp=%d credits=%d standing=%d (missionType=%u faction=%u)",
          xp, credits, standing, mt, fg);
+}
+
+// Some missions skip AddNonItemRewards and pay from their own Blueprint (S001: 3500 credits when the trader has been
+// told), which only runs on the host. Every Blueprint payment enters through this thunk, and FFrame::Object says whose
+// script is running. Only what a mission task pays OUT is shared; what it charges is the host's business.
+static void (*o_ExecChangeCredits)(UObject* ctx, void* stack, void* result) = nullptr;
+static int MyCredits() {
+    UObject* pd = Rva<UObject*()>(es2rva::UGameplayLib_GetPlayerData)();
+    return pd ? UE_FIELD(int32_t, pd, es2off::UPlayerData::Credits) : 0;
+}
+static bool g_ownTaskPays = false;      // client: a local mission script is inside ChangeCredits
+static void (*o_ChangeCredits)(UObject* pd, int delta, int type, bool a, bool b) = nullptr;
+static void H_ChangeCredits(UObject* pd, int delta, int type, bool a, bool b) {
+    if (g_ownTaskPays && delta > 0) { LOGF("[world] our own copy of a mission wanted to pay %d credits; the host pays", delta); return; }
+    o_ChangeCredits(pd, delta, type, a, b);
+}
+static void H_ExecChangeCredits(UObject* ctx, void* stack, void* result) {
+    const bool host = g_syncRewards && !g_applying && coop::CurrentRole() == coop::Role::Host;
+    const int before = host ? MyCredits() : 0;
+    UObject* script = UE_FIELD(UObject*, stack, es2off::FFrame::Object);
+    UClass* task = FindClass("MissionTaskBase");
+    const bool mission = task && script && IsA(script, task);
+    g_ownTaskPays = mission && g_syncRewards && !g_applying && coop::CurrentRole() == coop::Role::Client;
+    o_ExecChangeCredits(ctx, stack, result);
+    g_ownTaskPays = false;
+    const int paid = host ? MyCredits() - before : 0;
+    if (!mission || paid <= 0) return;
+    coop::SendToAllClients(Format("MR|0|%d|0|0|0", paid));
+    ++g_rewardSent;
+    LOGF("[world] %s paid %d credits -> clients", GetName(script).c_str(), paid);
 }
 
 // Mission ITEM rewards are not granted by any native funnel -- AddNonItemRewards deliberately skips them
@@ -863,6 +903,8 @@ void OnInit() {
                    (void*)&H_OnMissionCompleted, (void**)&o_OnMissionCompleted);
     hooks::Install("ChangeTrackedMission_Internal", es2rva::ChangeTrackedMission_Internal,
                    (void*)&H_ChangeTrackedMission, (void**)&o_ChangeTrackedMission);
+    hooks::Install("UPlayerData::ChangeCredits", es2rva::UPlayerData_ChangeCredits, (void*)&H_ChangeCredits, (void**)&o_ChangeCredits);
+    hooks::Install("UGameplayLib::execChangeCredits", es2rva::UGameplayLib_execChangeCredits, (void*)&H_ExecChangeCredits, (void**)&o_ExecChangeCredits);
     hooks::Install("UMissionLib::AddNonItemRewards", es2rva::UMissionLib_AddNonItemRewards,
                    (void*)&H_AddNonItemRewards, (void**)&o_AddNonItemRewards);
     hooks::Install("UInventoryLib::AddItemToRespectiveInventory", es2rva::UInventoryLib_AddItemToRespectiveInventory,

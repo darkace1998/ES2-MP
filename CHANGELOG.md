@@ -10,6 +10,10 @@ it is regenerated and rebuilt.
 ## [Unreleased]
 
 ### Fixed
+- **Two players docked at the same station saw both ships inside each other.** Each now sees only their own in the hangar.
+- **Credits that a mission pays from its own script reached the host only** (the trader's 3,500 in "The Good, the Bad and
+  the Decent"). Every player gets them now, once.
+- **Station talks stopped at their first line for a joined player** until they pressed Next.
 - **A joined player could shoot while docked inside a station.** A trigger still held when docking is released too.
 - **Missiles a joined player picked up or crafted in flight did nothing.** The host still counted the launcher as
   empty, so the player saw missiles leave that could not hit anything. The host now takes over the player's count.

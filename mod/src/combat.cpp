@@ -971,6 +971,60 @@ static void FindStationCarriers() {
     }
 }
 
+// Everyone docks at the same spot of a station, so two docked ships stand inside each other. While we are docked, another
+// player's ship there is left out of OUR view. HiddenActors is this machine's own list: unlike bHidden nothing of it
+// replicates, so the ship's owner (and anyone outside) goes on seeing it.
+static std::vector<AActor*> g_hangarHidden;
+static constexpr double kHangarRange = 3000;
+static void WithAttached(AActor* a, std::vector<AActor*>& out) {
+    if (!a || out.size() > 64 || std::find(out.begin(), out.end(), a) != out.end()) return;
+    out.push_back(a);
+    std::vector<UObject*> todo{ UE_FIELD(UObject*, a, es2off::AActor::RootComponent) };
+    for (size_t i = 0; i < todo.size() && i < 512; ++i) {
+        if (!todo[i]) continue;
+        for (UObject* child : UE_FIELD(TArray<UObject*>, todo[i], es2off::USceneComponent::AttachChildren)) {
+            if (!child) continue;
+            todo.push_back(child);
+            AActor* owner = (AActor*)GetOuter(child);       // weapons are actors of their own
+            if (owner && IsA((UObject*)owner, FindClass("Actor")) && std::find(out.begin(), out.end(), owner) == out.end())
+                out.push_back(owner);
+        }
+    }
+}
+static void HangarTick(float dt) {
+    static float wait = 0;
+    if ((wait -= dt) > 0) return;
+    wait = 0.2f;
+    APlayerController* pc = GetFirstLocalPlayerController(GetWorld());
+    if (!pc) { g_hangarHidden.clear(); return; }
+    std::vector<AActor*> want;
+    AActor* mine = UE_FIELD(AActor*, pc, es2off::AController::Pawn);
+    UObject* root = mine ? UE_FIELD(UObject*, mine, es2off::AActor::RootComponent) : nullptr;
+    if (coop::CurrentRole() != coop::Role::None && root && UE_FIELD(UObject*, root, es2off::USceneComponent::AttachParent)) {
+        const FVector at = GetActorTransform(mine).Translation;
+        if (UClass* pawnClass = FindClass("ESPawn"))
+            for (AActor* a : GetAllActorsOfClass(GetWorld(), pawnClass)) {
+                // Only players' ships have a PlayerState; the ships a station has on display do not.
+                if (!a || a == mine || !UE_FIELD(UObject*, a, es2off::APawn::PlayerState)) continue;
+                const FVector l = GetActorTransform(a).Translation;
+                const double x = l.X - at.X, y = l.Y - at.Y, z = l.Z - at.Z;
+                if (x * x + y * y + z * z < kHangarRange * kHangarRange) WithAttached(a, want);
+            }
+    }
+    if (want.empty() && g_hangarHidden.empty()) return;
+    auto& list = UE_FIELD(TArray<AActor*>, pc, es2off::APlayerController::HiddenActors);
+    int n = 0;                                              // take ours out, keep whatever the game put there
+    for (int i = 0; i < list.Num; ++i)
+        if (std::find(g_hangarHidden.begin(), g_hangarHidden.end(), list[i]) == g_hangarHidden.end()) list[n++] = list[i];
+    list.Num = n;
+    std::vector<AActor*> added;
+    for (AActor* a : want)
+        if (std::find(list.begin(), list.end(), a) == list.end()) { list.Add(a); added.push_back(a); }
+    if (added.empty() != g_hangarHidden.empty())
+        LOGF("[combat] hangar: %s", added.empty() ? "showing everyone again" : Format("not drawing another player's ship (%zu actors)", added.size()).c_str());
+    g_hangarHidden = added;
+}
+
 void NpcFollowTick(float dt) {
     if (coop::CurrentRole() != coop::Role::Client || dt <= 0) return;
     g_npcNow += dt;
@@ -2233,6 +2287,7 @@ void Register() {
     console::Register("guid", "guid <n> - resolve a NetGUID to an actor on this machine", CmdGuid);
     console::RegisterTick("jitter", JitterTick);
     console::RegisterTick("npcfollow", NpcFollowTick);
+    console::RegisterTick("hangar", HangarTick);
     console::RegisterTick("blockedtrigger", ReleaseBlockedTriggers);
     console::RegisterTick("deathfx", ClientDeathFxTick);
     console::RegisterTick("dmgnum", ClientDamageNumbersTick);

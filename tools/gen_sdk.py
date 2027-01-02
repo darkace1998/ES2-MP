@@ -176,6 +176,9 @@ RVAS = {
     'UDialogManager_EnqueueDialog_Static': 'public: static void __cdecl UDialogManager::EnqueueDialog(bool &, class FName, float, enum EDialog::Type, enum EDialogBehavior::Type, bool)',
     'UDialogManager_GetSingleton_Bool': 'private: static class UDialogManager & __cdecl UDialogManager::GetSingleton(bool)',
     'UGameplayLib_AddXP': 'public: static bool __cdecl UGameplayLib::AddXP(float, bool, bool, float)',
+    'UESGameInstance_RegisterMenuTimerManagerTickFunction': 'public: void __cdecl UESGameInstance::RegisterMenuTimerManagerTickFunction(void)',
+    'UPlayerData_ChangeCredits': 'public: void __cdecl UPlayerData::ChangeCredits(int, enum ECreditsTransferType::Type, bool, bool)',
+    'UGameplayLib_execChangeCredits': 'public: static void __cdecl UGameplayLib::execChangeCredits(class UObject *, struct FFrame &, void *const)',
     'UGameplayLib_ChangeCredits': 'public: static void __cdecl UGameplayLib::ChangeCredits(int, enum ECreditsTransferType::Type, bool, bool)',
     'UXPComponent_OwnerHealthDepleted': 'public: void __cdecl UXPComponent::OwnerHealthDepleted(class AActor *, class AActor *, class AController *)',
     # ---- game ----
@@ -264,7 +267,7 @@ OFFSETS = {
     'AActor': ['Owner', 'RemoteRole', 'Role', 'NetDriverName', 'ReplicatedMovement', 'AttachmentReplication', 'NetUpdateFrequency', 'MinNetUpdateFrequency', 'NetPriority', 'RootComponent', 'Instigator', 'Children', 'OwnedComponents', 'InitialLifeSpan', 'NetCullDistanceSquared', 'NetTag', 'NetDormancy', 'bActorInitialized', 'bActorIsBeingDestroyed', 'ActorHasBegunPlay'],
     'APawn': ['Controller', 'PlayerState', 'LastHitBy', 'AIControllerClass'],
     'AController': ['Pawn', 'PlayerState', 'Character', 'ControlRotation'],
-    'APlayerController': ['Player', 'AcknowledgedPawn', 'PlayerCameraManager', 'MyHUD', 'NetConnection', 'PendingSwapConnection', 'PlayerInput', 'CheatManager', 'CheatClass'],
+    'APlayerController': ['Player', 'AcknowledgedPawn', 'PlayerCameraManager', 'MyHUD', 'NetConnection', 'PendingSwapConnection', 'PlayerInput', 'CheatManager', 'CheatClass', 'HiddenActors'],
     'APlayerState': ['PlayerId', 'PlayerNamePrivate', 'bIsABot', 'bOnlySpectator', 'UniqueId'],
     'AGameSession': ['MaxSpectators', 'MaxPlayers', 'MaxPartySize'],
     'AGameModeBase': ['GameSessionClass', 'GameStateClass', 'PlayerControllerClass', 'PlayerStateClass', 'HUDClass', 'DefaultPawnClass', 'SpectatorClass', 'ReplaySpectatorPlayerControllerClass', 'ServerStatReplicatorClass', 'GameSession', 'GameState', 'OptionsString', 'bUseSeamlessTravel', 'bStartPlayersAsSpectators', 'bPauseable'],
@@ -314,6 +317,8 @@ OFFSETS = {
     'FDeviceInfo': ['DeviceItem', 'DeviceClass', 'SpawnedDevice'],
     'FConsumableInfo': ['ConsumableItem', 'ConsumableClass', 'DefaultConsumableObject'],
     'UInventory': ['PrimaryWeapons', 'SecondaryWeapons', 'EnergyCores', 'Sensors', 'Shields', 'CargoUnits', 'Platings', 'Thrusters', 'Devices', 'Consumables', 'Cargo'],
+    'FMissionRewards': ['XP', 'Credits', 'Items'],
+    'FFrame': ['Node', 'Object'],
     'FDockableStationTemplate': ['ID', 'SystemID', 'LocationID', 'bHideOnMap', 'CanRepair', 'MaxShipsForSale'],
     'FShipData': ['Name', 'Inventory', 'ShipItemInstance', 'UltimateDevice'],
 }
