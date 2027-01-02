@@ -9,6 +9,8 @@ it is regenerated and rebuilt.
 
 ## [Unreleased]
 
+## [0.3.4] - 2027-01-02
+
 ### Fixed
 - **A joined player's game crashed when returning to the main menu** after following the host through at least one
   jump. The game's list of open menus kept entries from the earlier map.
